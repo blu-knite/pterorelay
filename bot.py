@@ -205,6 +205,7 @@ bot = PteroBot(command_prefix="!", intents=intents, max_messages=None)
 
 
 CHAT_RELAY = ChatRelay(bot)
+CUSTOM_TRIGGER_LAST_SENT: dict[tuple[str, str, str], float] = {}
 
 
 def binding_dialect(binding: dict) -> Dialect | None:
@@ -292,6 +293,15 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     guild = AGENT_GUILDS.get(str(binding.get("guild_id")), {})
     locale = guild.get("locale", DEFAULT_LOCALE)
     player = discord.utils.escape_markdown(event.player or "?")
+    if event.kind == "custom":
+        server_name = configured_servers().get(server_id, server_id)
+        text = (event.message or "").replace("{server}", server_name)
+        if event.custom_format == "plain":
+            await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
+        else:
+            color = int(event.custom_color[1:], 16) if event.custom_color else event_color("server", binding.get("event_colors"))
+            await CHAT_RELAY.post_event(channel, text, color)
+        return
     if event.kind == "chat":
         avatar = (
             dialect.avatar_url.replace("{player}", urllib.parse.quote(event.player, safe=""))
@@ -337,8 +347,14 @@ async def relay_console_lines(
             if not tracker.plausible(event):
                 logger.debug("Console %s line dropped: %s is not online, so it is not a /say", server_id, event.player)
                 continue
-            if not feature_enabled(binding, EVENT_FEATURES.get(event.kind, event.kind)):
+            if event.kind != "custom" and not feature_enabled(binding, EVENT_FEATURES.get(event.kind, event.kind)):
                 continue
+            if event.kind == "custom" and event.custom_cooldown:
+                key = (server_id, str(binding.get("id", "")), event.custom_id or "")
+                now = time.monotonic()
+                if now - CUSTOM_TRIGGER_LAST_SENT.get(key, 0) < event.custom_cooldown:
+                    continue
+                CUSTOM_TRIGGER_LAST_SENT[key] = now
             if delivered >= limit:
                 skipped = True
                 continue
