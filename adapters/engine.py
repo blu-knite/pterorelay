@@ -110,7 +110,7 @@ class Dialect:
 
     @property
     def reads_console(self) -> bool:
-        return bool(self.patterns)
+        return bool(self.patterns or self.custom_triggers)
 
 
 def deep_merge(base: dict, overrides: dict | None) -> dict:
@@ -203,12 +203,16 @@ def build_dialect(data: dict) -> Dialect:
             compiled = regex.compile(sources[0])
         except regex.error:
             continue
+        try:
+            cooldown = float(item.get("cooldown") or 0)
+        except (TypeError, ValueError):
+            cooldown = 0
         config = {
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
             "format": item.get("format") if item.get("format") in ("plain", "embed") else "embed",
             "color": item.get("color") if isinstance(item.get("color"), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", item.get("color")) else None,
-            "cooldown": max(0, min(3600, float(item.get("cooldown") or 0))),
+            "cooldown": max(0, min(3600, cooldown)),
         }
         custom_triggers.append((config, compiled))
     return Dialect(
