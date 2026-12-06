@@ -289,7 +289,7 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         values.update({key: value or "" for key, value in groups.items()})
         values.update({"line": cleaned, "server": "{server}"})
         template = config["message"]
-        rendered = re.sub(r"\\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\\}", lambda found: values.get(found.group(1), found.group(0)), template)
+        rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
         return GameEvent(
             "custom", message=rendered, raw=cleaned, custom_id=config["id"],
             custom_format=config["format"], custom_color=config["color"],
