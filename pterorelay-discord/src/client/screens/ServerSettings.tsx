@@ -9,7 +9,7 @@ type Role = { discord_id: string; name: string; managed: boolean };
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
 type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
-type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[] };
+type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed'; color?: string; cooldown?: number }> };
 type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null };
 type PresetStatus = 'verified' | 'likely' | 'unverified';
 type Adapter = { id: string; name: string; notes?: string; status?: PresetStatus | null; capabilities: string[]; defaults: AdapterConfig };
@@ -175,7 +175,7 @@ function BotStatusBanner({ binding, onShowInvite }: { binding: Binding; onShowIn
 
 type Advanced = {
     template: string; style: string; escape: string; max_length: string; label: string; strip: string;
-    line_prefix: string; patterns: Record<PatternKey, string>; ignore: string; avatar_url: string;
+    line_prefix: string; patterns: Record<PatternKey, string>; ignore: string; custom_triggers: string; avatar_url: string;
 };
 
 function advancedFrom(defaults: AdapterConfig, overrides: AdapterConfig | null): Advanced {
@@ -188,6 +188,7 @@ function advancedFrom(defaults: AdapterConfig, overrides: AdapterConfig | null):
         line_prefix: input.line_prefix ?? '',
         patterns: Object.fromEntries(PATTERN_KEYS.map((key) => [key, patterns[key] ?? ''])) as Record<PatternKey, string>,
         ignore: (input.ignore ?? []).join('\n'),
+        custom_triggers: JSON.stringify(input.custom_triggers ?? [], null, 2),
         avatar_url: (overrides?.avatar_url ?? defaults.avatar_url) ?? '',
     };
 }
@@ -208,6 +209,9 @@ function overridesFrom(defaults: AdapterConfig, form: Advanced): AdapterConfig |
     PATTERN_KEYS.forEach((key) => { if (form.patterns[key] !== base.patterns[key]) patterns[key] = form.patterns[key]; });
     if (Object.keys(patterns).length) input.patterns = patterns;
     if (form.ignore !== base.ignore) input.ignore = form.ignore.split('\n').map((line) => line.trim()).filter(Boolean);
+    const customTriggers = JSON.parse(form.custom_triggers || '[]');
+    if (!Array.isArray(customTriggers)) throw new Error('Custom triggers must be a JSON array.');
+    if (JSON.stringify(customTriggers) !== JSON.stringify((defaults.in?.custom_triggers ?? []))) input.custom_triggers = customTriggers;
     const config: AdapterConfig = {};
     if (Object.keys(out).length) config.out = out;
     if (Object.keys(input).length) config.in = input;
@@ -460,6 +464,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             toast.error('Max length must be a whole number between 16 and 4000.');
             return;
         }
+        try { JSON.parse(form.custom_triggers || '[]'); } catch { toast.error('Custom triggers must be valid JSON.'); return; }
         setSaving(true);
         try {
             const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
@@ -625,6 +630,10 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     </label>
                 </div>
                 </fieldset>
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Custom console triggers (JSON array)
+                    <textarea className={`${monoClass} prelay:min-h-48 prelay:py-2`} value={form.custom_triggers} onChange={(event) => setForm({ ...form, custom_triggers: event.target.value })} spellCheck={false} />
+                    <span className="prelay:text-xs prelay:text-muted-foreground">Each trigger supports id, name, enabled, pattern (regex or template), message, format (plain/embed), color (#RRGGBB), and cooldown (seconds). Message placeholders include {"{line}"}, {"{server}"}, numbered captures such as {"{1}"}, and named captures such as {"{player}"}.</span>
+                </label>
                 <p className="prelay:text-xs prelay:text-muted-foreground">Patterns are written like the console line: <code>{'<{player}> {message}'}</code> or <code>{'{player} joined the game'}</code>. Placeholders: <code>{'{player}'}</code>, <code>{'{message}'}</code>, <code>{'{rank}'}</code>, <code>{'{*}'}</code> (anything). Separate alternatives with <code>||</code>. Start with <code>^</code> or <code>re:</code> to use a regular expression.</p>
                 <label className="prelay:grid prelay:gap-1 prelay:text-sm"><span>Line prefix to strip (<code>auto</code> removes common timestamps)</span>
                     <input className={monoClass} value={form.line_prefix} onChange={(event) => setForm({ ...form, line_prefix: event.target.value })} />

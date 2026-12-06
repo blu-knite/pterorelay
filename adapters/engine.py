@@ -68,6 +68,10 @@ class GameEvent:
     message: str | None = None
     rank: str | None = None
     raw: str = ""
+    custom_id: str | None = None
+    custom_format: str = "embed"
+    custom_color: str | None = None
+    custom_cooldown: float = 0
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,7 @@ class Dialect:
     patterns: tuple[tuple[str, regex.Pattern], ...] = field(default=(), compare=False)
     ignore: tuple[regex.Pattern, ...] = field(default=(), compare=False)
     line_prefixes: tuple[regex.Pattern, ...] = field(default=(), compare=False)
+    custom_triggers: tuple[tuple[dict, regex.Pattern], ...] = field(default=(), compare=False)
 
     @property
     def capabilities(self) -> frozenset[str]:
@@ -105,7 +110,7 @@ class Dialect:
 
     @property
     def reads_console(self) -> bool:
-        return bool(self.patterns)
+        return bool(self.patterns or self.custom_triggers)
 
 
 def deep_merge(base: dict, overrides: dict | None) -> dict:
@@ -182,6 +187,34 @@ def build_dialect(data: dict) -> Dialect:
     for kind in EVENT_KINDS:
         patterns.extend((kind, compiled) for compiled in _compile_all(raw_patterns.get(kind)))
     ignore = tuple(compiled for item in inbound.get("ignore") or [] for compiled in _compile_all(item))
+    custom_triggers = []
+    for item in inbound.get("custom_triggers") or []:
+        if not isinstance(item, dict) or not item.get("enabled", True):
+            continue
+        trigger_id = str(item.get("id") or "")[:64]
+        name = str(item.get("name") or trigger_id or "Custom event")[:80]
+        source = str(item.get("pattern") or "").strip()
+        if not trigger_id or not source or len(source) > MAX_PATTERN_LENGTH:
+            continue
+        sources = pattern_sources(source)
+        if len(sources) != 1:
+            continue
+        try:
+            compiled = regex.compile(sources[0])
+        except regex.error:
+            continue
+        try:
+            cooldown = float(item.get("cooldown") or 0)
+        except (TypeError, ValueError):
+            cooldown = 0
+        config = {
+            "id": trigger_id, "name": name,
+            "message": str(item.get("message") or "{line}")[:1800],
+            "format": item.get("format") if item.get("format") in ("plain", "embed") else "embed",
+            "color": item.get("color") if isinstance(item.get("color"), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", item.get("color")) else None,
+            "cooldown": max(0, min(3600, cooldown)),
+        }
+        custom_triggers.append((config, compiled))
     return Dialect(
         id=str(data.get("id", "generic")),
         name=str(data.get("name", data.get("id", "Generic"))),
@@ -191,6 +224,7 @@ def build_dialect(data: dict) -> Dialect:
         patterns=tuple(patterns),
         ignore=ignore,
         line_prefixes=_line_prefixes(inbound.get("line_prefix")),
+        custom_triggers=tuple(custom_triggers),
     )
 
 
@@ -246,6 +280,21 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         if kind in ("chat", "broadcast") and is_relay_echo(dialect, message):
             return None
         return GameEvent(kind, player, message, (groups.get("rank") or "").strip() or None, cleaned)
+    for config, pattern in dialect.custom_triggers:
+        match = _search(pattern, cleaned)
+        if match is None:
+            continue
+        groups = match.groupdict()
+        values = {str(index + 1): value or "" for index, value in enumerate(match.groups())}
+        values.update({key: value or "" for key, value in groups.items()})
+        values.update({"line": cleaned, "server": "{server}"})
+        template = config["message"]
+        rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
+        return GameEvent(
+            "custom", message=rendered, raw=cleaned, custom_id=config["id"],
+            custom_format=config["format"], custom_color=config["color"],
+            custom_cooldown=config["cooldown"],
+        )
     return None
 
 
