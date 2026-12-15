@@ -382,6 +382,18 @@ async def relay_console_lines(
     return delivered, skipped
 
 
+def track_backlog(dialect: Dialect, lines: list[str], tracker: PlayerTracker) -> None:
+    """Apply a console backlog's join, leave and start/stop events without delivering them.
+
+    The first poll after the agent starts only sets the baseline, so without this the players
+    who joined before that were never counted.
+    """
+    for line in lines:
+        event = parse_line(dialect, line)
+        if event is not None:
+            tracker.apply(event)
+
+
 async def relay_server_console(
     server_id: str, bindings: list[dict], fetched: list[str] | Exception | None = None
 ) -> None:
@@ -401,7 +413,10 @@ async def relay_server_console(
         logger.info("Console relay for %s is reading the console (%d lines)", server_id, len(lines))
         CONSOLE_RELAY_PROBLEMS.pop(server_id, None)
     CONSOLE_RELAY_ACTIVE.add(server_id)
+    baseline = tailer.previous is None
     new_lines = tailer.feed(lines)
+    if baseline and bindings:
+        track_backlog(bindings[0]["dialect"], lines, tracker)
     if new_lines:
         logger.debug("Console relay %s: %d new line(s)", server_id, len(new_lines))
     _, skipped = await relay_console_lines(server_id, bindings, new_lines)
@@ -503,13 +518,19 @@ def console_streamed(server_id: str) -> bool:
     return stream is not None and stream.live
 
 
+def forget_console(server_id: str) -> None:
+    """The console is no longer read: drop the tailer, the active flag and the player list."""
+    CONSOLE_TAILERS.pop(server_id, None)
+    CONSOLE_RELAY_ACTIVE.discard(server_id)
+    PLAYER_TRACKERS.pop(server_id, None)
+
+
 @tasks.loop(seconds=CONSOLE_POLL_SECONDS)
 async def relay_console_events():
     """Keeps a console websocket per relayed server and polls the consoles no websocket covers."""
     targets = console_relay_targets()
-    for server_id in set(CONSOLE_TAILERS) - set(targets):
-        CONSOLE_TAILERS.pop(server_id, None)
-        CONSOLE_RELAY_ACTIVE.discard(server_id)
+    for server_id in (set(CONSOLE_TAILERS) | CONSOLE_RELAY_ACTIVE | set(PLAYER_TRACKERS)) - set(targets):
+        forget_console(server_id)
     semaphore = asyncio.Semaphore(API_CONCURRENCY)
 
     global CONSOLE_RELAY_TARGETS
@@ -594,6 +615,8 @@ async def fetch_console_batches(server_ids: list[str]) -> dict[str, list[str] | 
 def tracked_players(server_id: str) -> PlayerTracker | None:
     """Players seen in the console, when a join/leave capable adapter is active."""
     if not any("join_leave" in b["dialect"].capabilities for b in chat_bindings(server_id)):
+        return None
+    if server_id not in CONSOLE_RELAY_ACTIVE:
         return None
     return PLAYER_TRACKERS.get(server_id)
 
@@ -722,8 +745,13 @@ async def build_status_embed(
         tracker = tracked_players(server_id)
         if tracker is not None and state == "running":
             names = tracker.names
-            count = str(len(names)) if tracker.known else translate("status.players_partial", locale, {"count": len(names)})
-            player_list = ", ".join(names) or "—"
+            if tracker.known:
+                count = str(len(names))
+            elif names:
+                count = translate("status.players_partial", locale, {"count": len(names)})
+            else:
+                count = "?"
+            player_list = ", ".join(names) or ("—" if tracker.known else translate("info.players_unknown", locale))
             embed.add_field(
                 name=f"👥 {translate('status.players', locale)} ({count})",
                 value=player_list if len(player_list) <= 1024 else player_list[:1020] + "...",
@@ -1379,10 +1407,18 @@ def info_embed(name: str, state: str | None, players: list[str] | None, known: b
     elif players is None:
         players_name, players_value = translate("info.players", locale), translate("info.players_unknown", locale)
     else:
-        count = str(len(players)) if known else translate("status.players_partial", locale, {"count": len(players)})
+        if known:
+            count = str(len(players))
+        elif players:
+            count = translate("status.players_partial", locale, {"count": len(players)})
+        else:
+            count = "?"
         players_name = f"{translate('info.players', locale)} ({count})"
         listed = ", ".join(discord.utils.escape_markdown(p) for p in players)
-        players_value = listed or translate("info.players_none", locale)
+        if not known and not players:
+            players_value = translate("info.players_unknown", locale)
+        else:
+            players_value = listed or translate("info.players_none", locale)
         if len(players_value) > 1024:
             players_value = players_value[:1020] + "..."
     embed.add_field(name=f"👥 {players_name}", value=players_value, inline=True)

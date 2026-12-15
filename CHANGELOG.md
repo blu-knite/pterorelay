@@ -14,6 +14,9 @@ agent updates itself to the extension's version.
 - **Trigger packs:** community setups can carry `custom_triggers`, and CI now validates them.
   First pack: Counter-Strike map, round and bomb events (unverified).
 - `scripts/test_trigger.py` previews what a trigger does with a console line.
+- **Player tracking** for `/status` and `/info`: players already online when the agent starts are
+  counted from the console backlog (without posting them). The list is hidden while the console is
+  not read, instead of showing the last known players, and `Unknown` replaces a false `0+`.
 - The repository is reorganised into `extension/`, `agent/`, `egg/` and `deploy/`. Run Docker
   Compose with `docker compose -f deploy/docker-compose.yml up -d --build` and keep `.env` in `deploy/`.
 
