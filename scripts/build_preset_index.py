@@ -20,7 +20,7 @@ import regex
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
 
-from adapters.engine import pattern_sources  # noqa: E402
+from adapters.engine import CUSTOM_DESTINATIONS, CUSTOM_FORMATS, MAX_CUSTOM_TRIGGERS, pattern_sources  # noqa: E402
 from adapters.registry import presets as builtin_presets  # noqa: E402
 
 PRESET_DIR = ROOT / "presets"
@@ -52,6 +52,64 @@ def _check_pattern(value: object, where: str) -> list[str]:
     return errors
 
 
+CUSTOM_TRIGGER_KEYS = {"id", "name", "enabled", "pattern", "message", "format", "destination", "color", "cooldown", "priority"}
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_custom_triggers(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_CUSTOM_TRIGGERS:
+        return [f"overrides.in.custom_triggers must be a list of at most {MAX_CUSTOM_TRIGGERS} triggers"]
+    errors, seen = [], set()
+    for number, item in enumerate(value, 1):
+        where = f"custom trigger {number}"
+        if not isinstance(item, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        if set(item) - CUSTOM_TRIGGER_KEYS:
+            errors.append(f"{where} has unknown fields: {', '.join(sorted(set(item) - CUSTOM_TRIGGER_KEYS))}")
+        trigger_id = item.get("id")
+        if not isinstance(trigger_id, str) or not ID_RE.match(trigger_id):
+            errors.append(f"{where}: id must be lowercase letters, digits and dashes (at most 64)")
+        elif trigger_id in seen:
+            errors.append(f"{where}: id {trigger_id!r} is used twice")
+        else:
+            seen.add(trigger_id)
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 80:
+            errors.append(f"{where}: name is required (at most 80 characters)")
+        pattern = item.get("pattern")
+        if not isinstance(pattern, str) or not pattern.strip():
+            errors.append(f"{where}: pattern is required")
+        else:
+            errors += _check_pattern(pattern, f"{where} pattern")
+            if len(pattern_sources(pattern.strip())) != 1:
+                errors.append(f"{where}: use a single pattern, without || alternatives")
+        message = item.get("message")
+        if message is not None and (not isinstance(message, str) or len(message) > 1800):
+            errors.append(f"{where}: message must be a string of at most 1800 characters")
+        if item.get("format") not in (None, *CUSTOM_FORMATS):
+            errors.append(f"{where}: format must be one of {', '.join(CUSTOM_FORMATS)}")
+        if item.get("destination") not in (None, *CUSTOM_DESTINATIONS):
+            errors.append(f"{where}: destination must be one of {', '.join(CUSTOM_DESTINATIONS)}")
+        color = item.get("color")
+        if color is not None and not (isinstance(color, str) and COLOR_RE.match(color)):
+            errors.append(f"{where}: color must be #RRGGBB")
+        cooldown = item.get("cooldown")
+        if cooldown is not None and not (_number(cooldown) and 0 <= cooldown <= 3600):
+            errors.append(f"{where}: cooldown must be 0 to 3600 seconds")
+        priority = item.get("priority")
+        if priority is not None and not (isinstance(priority, int) and not isinstance(priority, bool) and -100 <= priority <= 100):
+            errors.append(f"{where}: priority must be a whole number from -100 to 100")
+        if item.get("enabled") is not None and not isinstance(item["enabled"], bool):
+            errors.append(f"{where}: enabled must be true or false")
+    return errors
+
+
 def _check_overrides(overrides: object) -> list[str]:
     if overrides is None:
         return []
@@ -74,6 +132,7 @@ def _check_overrides(overrides: object) -> list[str]:
     else:
         for item in ignore:
             errors += _check_pattern(item, "ignore pattern")
+    errors += _check_custom_triggers(inbound.get("custom_triggers"))
     if "out" in overrides and not isinstance(overrides["out"], dict):
         errors.append("overrides.out must be an object")
     avatar = overrides.get("avatar_url")

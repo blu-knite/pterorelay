@@ -25,6 +25,12 @@ logger = logging.getLogger("ptero-bot.adapters")
 PATTERN_TIMEOUT = 0.05
 
 EVENT_KINDS = ("broadcast", "chat", "join", "leave", "advancement", "death", "server_ready", "server_stop")
+# Custom triggers: what a trigger may post, and where. Captured game text is untrusted, so it is
+# escaped before it goes into the template (a player called `[x](http://...)` stays plain text).
+CUSTOM_FORMATS = ("embed", "plain", "webhook")
+CUSTOM_DESTINATIONS = ("chat", "notification")
+MAX_CUSTOM_TRIGGERS = 50
+MARKUP_RE = re.compile(r"([\\*_~`|>\[\]()#])")
 # Markup our own formatters put before the label (Terraria tags, Unity rich text, § codes).
 LEADING_MARKUP_RE = re.compile(r"^(?:\[c/[0-9A-Fa-f]{6}:|<color=[^>]*>|§.)+")
 MAX_PATTERN_LENGTH = 500
@@ -72,6 +78,8 @@ class GameEvent:
     custom_format: str = "embed"
     custom_color: str | None = None
     custom_cooldown: float = 0
+    custom_name: str | None = None
+    custom_destination: str = "chat"
 
 
 @dataclass(frozen=True)
@@ -165,6 +173,15 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
     return compiled
 
 
+def _trigger_list(value: object) -> list:
+    return value[:MAX_CUSTOM_TRIGGERS] if isinstance(value, list) else []
+
+
+def escape_markup(value: str) -> str:
+    """Escape Discord markdown in text taken from the game console."""
+    return MARKUP_RE.sub(r"\\\1", value)
+
+
 def _line_prefixes(value: object) -> tuple[regex.Pattern, ...]:
     if value == "auto":
         return tuple(regex.compile(source) for source in AUTO_PREFIXES)
@@ -188,7 +205,7 @@ def build_dialect(data: dict) -> Dialect:
         patterns.extend((kind, compiled) for compiled in _compile_all(raw_patterns.get(kind)))
     ignore = tuple(compiled for item in inbound.get("ignore") or [] for compiled in _compile_all(item))
     custom_triggers = []
-    for item in inbound.get("custom_triggers") or []:
+    for item in _trigger_list(inbound.get("custom_triggers")):
         if not isinstance(item, dict) or not item.get("enabled", True):
             continue
         trigger_id = str(item.get("id") or "")[:64]
@@ -207,14 +224,22 @@ def build_dialect(data: dict) -> Dialect:
             cooldown = float(item.get("cooldown") or 0)
         except (TypeError, ValueError):
             cooldown = 0
+        try:
+            priority = max(-100, min(100, int(item.get("priority") or 0)))
+        except (TypeError, ValueError):
+            priority = 0
         config = {
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
-            "format": item.get("format") if item.get("format") in ("plain", "embed") else "embed",
+            "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
+            "destination": item.get("destination") if item.get("destination") in CUSTOM_DESTINATIONS else "chat",
+            "priority": priority,
             "color": item.get("color") if isinstance(item.get("color"), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", item.get("color")) else None,
             "cooldown": max(0, min(3600, cooldown)),
         }
         custom_triggers.append((config, compiled))
+    # Higher priority first; the sort is stable, so equal priorities keep their written order.
+    custom_triggers.sort(key=lambda entry: -entry[0]["priority"])
     return Dialect(
         id=str(data.get("id", "generic")),
         name=str(data.get("name", data.get("id", "Generic"))),
@@ -285,15 +310,16 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         if match is None:
             continue
         groups = match.groupdict()
-        values = {str(index + 1): value or "" for index, value in enumerate(match.groups())}
-        values.update({key: value or "" for key, value in groups.items()})
-        values.update({"line": cleaned, "server": "{server}"})
+        values = {str(index + 1): escape_markup(value or "") for index, value in enumerate(match.groups())}
+        values.update({key: escape_markup(value or "") for key, value in groups.items()})
+        values.update({"line": escape_markup(cleaned), "server": "{server}"})
         template = config["message"]
         rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
         return GameEvent(
             "custom", message=rendered, raw=cleaned, custom_id=config["id"],
             custom_format=config["format"], custom_color=config["color"],
-            custom_cooldown=config["cooldown"],
+            custom_cooldown=config["cooldown"], custom_name=config["name"],
+            custom_destination=config["destination"],
         )
     return None
 

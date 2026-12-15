@@ -206,6 +206,10 @@ bot = PteroBot(command_prefix="!", intents=intents, max_messages=None)
 
 CHAT_RELAY = ChatRelay(bot)
 CUSTOM_TRIGGER_LAST_SENT: dict[tuple[str, str, str], float] = {}
+# Console lines are sometimes echoed twice (polling overlap, plugin double logging): the same
+# rendered message from one trigger within this many seconds is posted once.
+CUSTOM_TRIGGER_LAST_TEXT: dict[tuple[str, str, str], tuple[str, float]] = {}
+CUSTOM_DEDUPE_SECONDS = 3.0
 
 
 def binding_dialect(binding: dict) -> Dialect | None:
@@ -296,8 +300,16 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     if event.kind == "custom":
         server_name = configured_servers().get(server_id, server_id)
         text = (event.message or "").replace("{server}", server_name)
+        if event.custom_destination == "notification":
+            # Same lookup as state notifications; without one the chat channel is used.
+            notification_id = binding["notification_channel_id"] if "notification_channel_id" in binding else guild.get("notification_channel_id")
+            target = bot.get_channel(int(notification_id)) if notification_id else None
+            if isinstance(target, discord.TextChannel):
+                channel = target
         if event.custom_format == "plain":
             await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
+        elif event.custom_format == "webhook":
+            await CHAT_RELAY.post_custom(channel, event.custom_name or "Event", text)
         else:
             color = int(event.custom_color[1:], 16) if event.custom_color else event_color("server", binding.get("event_colors"))
             await CHAT_RELAY.post_event(channel, text, color)
@@ -349,12 +361,16 @@ async def relay_console_lines(
                 continue
             if event.kind != "custom" and not feature_enabled(binding, EVENT_FEATURES.get(event.kind, event.kind)):
                 continue
-            if event.kind == "custom" and event.custom_cooldown:
+            if event.kind == "custom":
                 key = (server_id, str(binding.get("id", "")), event.custom_id or "")
                 now = time.monotonic()
-                if now - CUSTOM_TRIGGER_LAST_SENT.get(key, 0) < event.custom_cooldown:
+                last_text, last_at = CUSTOM_TRIGGER_LAST_TEXT.get(key, ("", float("-inf")))
+                if event.message == last_text and now - last_at < CUSTOM_DEDUPE_SECONDS:
+                    continue
+                if event.custom_cooldown and now - CUSTOM_TRIGGER_LAST_SENT.get(key, float("-inf")) < event.custom_cooldown:
                     continue
                 CUSTOM_TRIGGER_LAST_SENT[key] = now
+                CUSTOM_TRIGGER_LAST_TEXT[key] = (event.message or "", now)
             if delivered >= limit:
                 skipped = True
                 continue

@@ -2,6 +2,15 @@
   "version": 1,
   "presets": [
     {
+      "id": "counter-strike-round-events",
+      "file": "counter-strike-round-events.json",
+      "name": "Counter-Strike – map, round and bomb events",
+      "game": "source",
+      "description": "Custom triggers for Counter-Strike 1.6 and other Half-Life-engine servers that log in the standard format (log on): map changes, round start, round wins and the bomb planted, defused and exploded. Built from the Half-Life log format but not yet tested on a live server; check the lines with scripts/test_trigger.py and adjust the patterns if your server logs differently.",
+      "author": "PteroRelay contributors",
+      "status": "unverified"
+    },
+    {
       "id": "minecraft-java-me-emotes",
       "file": "minecraft-java-me-emotes.json",
       "name": "Minecraft Java – with /me emotes",
