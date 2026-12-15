@@ -4,7 +4,7 @@ Runs in Docker, inside the full panel checkout in ``.panel``:
 
 * PHPStan on the extension's PHP, with the panel's types, so a wrong constructor,
   method or argument fails here instead of on a live panel;
-* the extension's Pest tests (``pterorelay-discord/tests``) with the panel's test
+* the extension's Pest tests (``extension/tests``) with the panel's test
   harness and a MySQL container.
 
 Usage: python scripts/panel_check.py [--phpstan-only | --tests-only] [--update-panel]
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PANEL = ROOT / ".panel"
-EXTENSION = ROOT / "pterorelay-discord"
+EXTENSION = ROOT / "extension"
 CI = ROOT / "scripts" / "panel-ci"
 IMAGE = "pterorelay-panel-ci"
 NETWORK = "pterorelay-panel-ci"

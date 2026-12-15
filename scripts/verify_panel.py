@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def manifest_version() -> str:
-    return json.loads((ROOT / "pterorelay-discord" / "extension.json").read_text(encoding="utf-8"))["version"]
+    return json.loads((ROOT / "extension" / "extension.json").read_text(encoding="utf-8"))["version"]
 
 
 def served_version(panel: str) -> tuple[int, str]:

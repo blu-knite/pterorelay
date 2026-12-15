@@ -9,5 +9,5 @@ release/
 *.pteroext.sha256
 *.bundle
 .panel/
-pterorelay-discord/resources/agent/
-pterorelay-discord/dist/
+extension/resources/agent/
+extension/dist/

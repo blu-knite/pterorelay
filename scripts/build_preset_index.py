@@ -18,7 +18,7 @@ from pathlib import Path
 import regex
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "agent"))
 
 from adapters.engine import pattern_sources  # noqa: E402
 from adapters.registry import presets as builtin_presets  # noqa: E402

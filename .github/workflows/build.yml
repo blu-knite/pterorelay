@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: pterorelay-discord/package-lock.json
+          cache-dependency-path: extension/package-lock.json
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -32,9 +32,9 @@ jobs:
 
       - name: Agent tests
         run: |
-          python -m pip install --disable-pip-version-check -r requirements.txt
-          python -m unittest discover -s tests -v
-          python -m py_compile bot.py agent_client.py chat_relay.py wings_console.py i18n.py update_agent.py adapters/*.py
+          python -m pip install --disable-pip-version-check -r agent/requirements.txt
+          PYTHONPATH=agent python -m unittest discover -s tests -v
+          python -m py_compile agent/bot.py agent/agent_client.py agent/chat_relay.py agent/wings_console.py agent/i18n.py agent/update_agent.py agent/adapters/*.py
 
       # Clones the panel into .panel (its SDK is not on npm yet), then runs PHPStan and the
       # extension's Pest tests against it in Docker with a MySQL container.
@@ -47,25 +47,25 @@ jobs:
         run: python scripts/panel_check.py --panel-ref latest-release
 
       - name: Build the extension
-        working-directory: pterorelay-discord
+        working-directory: extension
         run: |
           npm ci --no-audit --no-fund
           npm run typecheck
           npm run build
 
       - name: Lint PHP
-        run: find pterorelay-discord -name '*.php' -not -path '*/node_modules/*' -print0 | xargs -0 -r -n1 php -l > /dev/null
+        run: find extension -name '*.php' -not -path '*/node_modules/*' -print0 | xargs -0 -r -n1 php -l > /dev/null
 
       - name: Package
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          python scripts/build_agent_bundle.py pterorelay-discord/resources/agent/pterorelay-agent.zip
+          python scripts/build_agent_bundle.py extension/resources/agent/pterorelay-agent.zip
           mkdir -p release
-          if [[ "$RELEASE_TAG" == v* ]]; then VERSION="$RELEASE_TAG"; else VERSION="v$(python -c "import json;print(json.load(open('pterorelay-discord/extension.json'))['version'])")"; fi
-          python scripts/package_extension.py pterorelay-discord "release/pterorelay-discord-${VERSION}.pteroext" --version "$VERSION"
+          if [[ "$RELEASE_TAG" == v* ]]; then VERSION="$RELEASE_TAG"; else VERSION="v$(python -c "import json;print(json.load(open('extension/extension.json'))['version'])")"; fi
+          python scripts/package_extension.py extension "release/pterorelay-discord-${VERSION}.pteroext" --version "$VERSION"
           cp "release/pterorelay-discord-${VERSION}.pteroext" release/pterorelay-discord.zip
-          cp docker-compose.yml .env.example release/
+          sed "s|context: \.\.|context: .|; /dockerfile: deploy\/Dockerfile/d" deploy/docker-compose.yml > release/docker-compose.yml && cp deploy/.env.example release/
 
       - uses: actions/upload-artifact@v4
         with:

@@ -7,12 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CONFIG_FILE=/data/config.json
 
 # Install runtime dependencies.
-COPY requirements.txt .
+COPY agent/requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
 # Copy the agent runtime as a single immutable image layer.
-COPY bot.py agent_client.py chat_relay.py wings_console.py i18n.py ./
-COPY adapters ./adapters
+COPY agent/bot.py agent/agent_client.py agent/chat_relay.py agent/wings_console.py agent/i18n.py ./
+COPY agent/adapters ./adapters
 
 # Keep legacy-mode state on a persistent volume.
 RUN mkdir -p /data && chmod 777 /data

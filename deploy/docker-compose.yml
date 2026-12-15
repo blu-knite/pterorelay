@@ -1,7 +1,8 @@
 services:
   pterorelay-agent:
     build:
-      context: .
+      context: ..
+      dockerfile: deploy/Dockerfile
     pull_policy: build
     restart: unless-stopped
     environment:

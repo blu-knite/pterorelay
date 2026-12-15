@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXTENSION = ROOT / "pterorelay-discord"
+EXTENSION = ROOT / "extension"
 RELEASE_DIR = ROOT / "release"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$")
 
@@ -80,7 +80,7 @@ def replace_once(path: Path, pattern: str, replacement: str) -> None:
 def set_version(version: str) -> None:
     replace_once(EXTENSION / "extension.json", r'^(  "version": )"[^"]+"', rf'\1"{version}"')
     replace_once(EXTENSION / "package.json", r'^(  "version": )"[^"]+"', rf'\1"{version}"')
-    replace_once(ROOT / "agent_client.py", r'(version: str = )"[^"]+"', rf'\1"{version}"')
+    replace_once(ROOT / "agent/agent_client.py", r'(version: str = )"[^"]+"', rf'\1"{version}"')
 
 
 def main() -> None:
@@ -108,8 +108,8 @@ def main() -> None:
 
     step("Python tests")
     run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q")
-    run(sys.executable, "-m", "py_compile", "bot.py", "agent_client.py", "chat_relay.py", "wings_console.py", "i18n.py", "update_agent.py",
-        *(str(path.relative_to(ROOT)) for path in (ROOT / "adapters").glob("*.py")))
+    run(sys.executable, "-m", "py_compile", "agent/bot.py", "agent/agent_client.py", "agent/chat_relay.py", "agent/wings_console.py", "agent/i18n.py", "agent/update_agent.py",
+        *(str(path.relative_to(ROOT)) for path in (ROOT / "agent" / "adapters").glob("*.py")))
 
     step("PHP syntax")
     if shutil.which("php"):
@@ -134,7 +134,7 @@ def main() -> None:
     run("npm", "run", "build", cwd=EXTENSION)
 
     step("Package")
-    run(sys.executable, "scripts/build_agent_bundle.py", "pterorelay-discord/resources/agent/pterorelay-agent.zip")
+    run(sys.executable, "scripts/build_agent_bundle.py", "extension/resources/agent/pterorelay-agent.zip")
     RELEASE_DIR.mkdir(exist_ok=True)
     archive = RELEASE_DIR / f"pterorelay-discord-{tag}.pteroext"
     digest = package(EXTENSION, archive, tag)

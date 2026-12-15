@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 
-MIGRATIONS = Path(__file__).parents[1] / "pterorelay-discord" / "database" / "migrations"
+MIGRATIONS = Path(__file__).parents[1] / "extension" / "database" / "migrations"
 EXPLICIT_NAME_RE = re.compile(r"\$table->(?:unique|index)\([^;]+?,\s*'([^']+)'\s*\);")
 
 

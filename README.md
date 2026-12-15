@@ -298,7 +298,7 @@ The community preset library is the [`presets/`](presets/) folder of this
 repository. The panel reads `presets/index.json` and the setups through jsDelivr
 (`https://cdn.jsdelivr.net/gh/Skwarc/pterorelay@main/presets/`). The extension setting
 **repository** (`Skwarc/pterorelay` by default) also drives the update check; point it at a fork
-to use your own library. The presets built into the agent (`adapters/presets/`) keep
+to use your own library. The presets built into the agent (`agent/adapters/presets/`) keep
 working without it.
 
 To add your setup:
@@ -344,8 +344,8 @@ If you prefer not to run the agent on a node:
 
    ```bash
    git clone https://github.com/Skwarc/pterorelay.git pterorelay && cd pterorelay
-   cp .env.example .env   # set DISCORD_TOKEN, PANEL_PUBLIC_URL, PTERORELAY_AGENT_ID, PTERORELAY_AGENT_SECRET
-   docker compose up -d --build
+   cp deploy/.env.example deploy/.env   # set DISCORD_TOKEN, PANEL_PUBLIC_URL, PTERORELAY_AGENT_ID, PTERORELAY_AGENT_SECRET
+   docker compose -f deploy/docker-compose.yml up -d --build
    ```
 
 To update, run `./scripts/update-agent.sh`, which pulls the code and rebuilds the
@@ -414,7 +414,7 @@ python scripts/verify_panel.py https://panel.example.com   # after uploading
 
 - **PHPStan** on the extension with the panel's own types, so a wrong class, method
   or argument fails the build instead of a live panel;
-- the **Pest tests** in `pterorelay-discord/tests` with the panel's test harness and a
+- the **Pest tests** in `extension/tests` with the panel's test harness and a
   MySQL container: agent request signing and replay, the agent never controlling its
   own server, the chat command check, link codes and the permission rules.
 
@@ -440,10 +440,10 @@ a stable `pterorelay-discord.zip` asset. The package contains what the panel's o
 
 | Path | Contents |
 | --- | --- |
-| `bot.py`, `agent_client.py`, `chat_relay.py`, `wings_console.py`, `i18n.py`, `update_agent.py` | Agent |
-| `adapters/` | Game chat engine and presets (`adapters/presets/*.json`) |
+| `agent/` (`bot.py`, `agent_client.py`, `chat_relay.py`, `wings_console.py`, `i18n.py`, `update_agent.py`, `requirements.txt`) | Agent |
+| `agent/adapters/` | Game chat engine and presets (`agent/adapters/presets/*.json`) |
 | `presets/` | Community preset library (`scripts/build_preset_index.py` writes `index.json`) |
-| `pterorelay-discord/` | Panel extension: PHP routes and controllers, migrations, React screens |
+| `extension/` | Panel extension: PHP routes and controllers, migrations, React screens |
 | `scripts/` | Release, packaging and agent bundle builders |
 | `tests/` | Agent, adapter and packaging tests |
 | `soak/` | Soak test: fake game servers and a checker bot |

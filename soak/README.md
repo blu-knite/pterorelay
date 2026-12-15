@@ -15,7 +15,7 @@ whether every message arrives once, how fast, and whether the agent's memory gro
   - relayed messages that pinged someone;
   - the agent's memory.
 
-Both run from one egg, `egg-pterorelay-soak.json`, built by
+Both run from one egg, `egg/egg-pterorelay-soak.json`, built by
 `python scripts/build_soak_egg.py` from the two scripts. Each fake server needs about
 20 MB of RAM and the checker about 60 MB.
 
@@ -32,7 +32,7 @@ Both run from one egg, `egg-pterorelay-soak.json`, built by
    `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot%20applications.commands&permissions=68608`
 2. **Channels.** One chat channel per fake server, for example `#soak-minecraft`,
    `#soak-terraria`, `#soak-valheim`, plus `#soak-report`.
-3. **Egg.** Admin → Nests → Import Egg → `soak/egg-pterorelay-soak.json`.
+3. **Egg.** Admin → Nests → Import Egg → `egg/egg-pterorelay-soak.json`.
 4. **Fake servers.** Create three servers with the egg, 64 MB RAM each:
    - Role `game`;
    - Game `minecraft-java`, `terraria` or `valheim`.

@@ -1,4 +1,4 @@
-"""Write soak/egg-pterorelay-soak.json from soak/fake_game.py and soak/checker.py.
+"""Write egg/egg-pterorelay-soak.json from soak/fake_game.py and soak/checker.py.
 
 The egg's install script carries both files, so the soak servers need no network
 access besides Discord (and pip, for the checker).
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOAK = ROOT / "soak"
-EGG = SOAK / "egg-pterorelay-soak.json"
+EGG = ROOT / "egg" / "egg-pterorelay-soak.json"
 FILES = ("fake_game.py", "checker.py")
 
 STARTUP = (

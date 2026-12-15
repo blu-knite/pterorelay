@@ -23,7 +23,7 @@ Goal: release PteroRelay 1.0 (out of beta) for free on GitHub.
   missed. Done: `scripts/panel_check.py`, also in `release.py` and GitHub CI.
 - [x] **PHP feature tests** for the agent API (HMAC, nonce replay, own-server
   refusal, chat template check) and the server routes (permission checks,
-  link codes, admin-only fields). Done: `pterorelay-discord/tests`, 33 tests.
+  link codes, admin-only fields). Done: `extension/tests`, 33 tests.
 - [x] **Panel check after upload:** `scripts/verify_panel.py`, or
   `release.py --panel URL`, waits until the panel serves the new version.
 - [ ] Extend the PHP tests to the admin routes, the heartbeat limits, `/logs` and
