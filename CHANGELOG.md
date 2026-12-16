@@ -14,6 +14,11 @@ agent updates itself to the extension's version.
 - **Trigger packs:** community setups can carry `custom_triggers`, and CI now validates them.
   First pack: Counter-Strike map, round and bomb events (unverified).
 - `scripts/test_trigger.py` previews what a trigger does with a console line.
+- **Status query:** a game preset can name its status command (`in.status`: command, count pattern,
+  timeout). `/status` and `/info` send it as the requesting user and read the reply from the console,
+  so the count works with chat relay off. The result shows `count/max` when the game prints a maximum,
+  and is cached for 15 seconds. When the command is refused or unanswered, the tracked list is used.
+  Built in: Minecraft Java (`list`), Minecraft Bedrock (`list`), Source (`status`). Not yet verified on live servers.
 - **Player tracking** for `/status` and `/info`: players already online when the agent starts are
   counted from the console backlog (without posting them). The list is hidden while the console is
   not read, instead of showing the last known players, and `Unknown` replaces a false `0+`.

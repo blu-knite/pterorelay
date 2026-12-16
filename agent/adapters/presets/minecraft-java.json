@@ -48,6 +48,11 @@
       "broadcast": "^\\[(?P<player>Server|Rcon|[A-Za-z0-9_.]{1,32})\\] (?P<message>.+)$",
       "advancement": "{player} has made the advancement [{message}] || {player} has completed the challenge [{message}] || {player} has reached the goal [{message}]",
       "server_stop": "Stopping the server || Stopping server"
+    },
+    "status": {
+      "command": "list",
+      "pattern": "re:^There are (?P<count>\\d+) of a max(?: of)? (?P<max>\\d+) players",
+      "timeout": 3
     }
   },
   "avatar_url": "https://mc-heads.net/avatar/{player}/64",

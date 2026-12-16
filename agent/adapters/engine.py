@@ -93,6 +93,7 @@ class Dialect:
     ignore: tuple[regex.Pattern, ...] = field(default=(), compare=False)
     line_prefixes: tuple[regex.Pattern, ...] = field(default=(), compare=False)
     custom_triggers: tuple[tuple[dict, regex.Pattern], ...] = field(default=(), compare=False)
+    status_query: tuple | None = field(default=None, compare=False)
 
     @property
     def capabilities(self) -> frozenset[str]:
@@ -182,6 +183,42 @@ def escape_markup(value: str) -> str:
     return MARKUP_RE.sub(r"\\\1", value)
 
 
+STATUS_MAX_TIMEOUT = 10.0
+
+
+def _status_query(data: object) -> tuple | None:
+    """(command, count pattern, timeout) of a game's status command, or None when it is not usable."""
+    if not isinstance(data, dict):
+        return None
+    command = data.get("command")
+    if not isinstance(command, str) or not command.strip() or len(command) > 100 or "\n" in command or "\r" in command:
+        return None
+    patterns = _compile_all(data.get("pattern"))
+    if not patterns or "count" not in patterns[0].groupindex:
+        return None
+    timeout = data.get("timeout", 3)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        timeout = 3
+    return command.strip(), patterns[0], max(1.0, min(STATUS_MAX_TIMEOUT, float(timeout)))
+
+
+def parse_status(dialect: Dialect, lines: list[str]) -> tuple[int, int | None] | None:
+    """Player count (and maximum, when the game prints one) from a status command's reply.
+
+    The newest matching line wins, so an older reply still in the console window is not used.
+    """
+    if dialect.status_query is None:
+        return None
+    pattern = dialect.status_query[1]
+    for line in reversed(lines):
+        match = _search(pattern, clean_line(dialect, line))
+        if match is None or not match.group("count"):
+            continue
+        maximum = match.group("max") if "max" in pattern.groupindex else None
+        return int(match.group("count")), (int(maximum) if maximum else None)
+    return None
+
+
 def _line_prefixes(value: object) -> tuple[regex.Pattern, ...]:
     if value == "auto":
         return tuple(regex.compile(source) for source in AUTO_PREFIXES)
@@ -250,6 +287,7 @@ def build_dialect(data: dict) -> Dialect:
         ignore=ignore,
         line_prefixes=_line_prefixes(inbound.get("line_prefix")),
         custom_triggers=tuple(custom_triggers),
+        status_query=_status_query(inbound.get("status")),
     )
 
 

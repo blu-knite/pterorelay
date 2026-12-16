@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from i18n import normalize_locale, translate
 from agent_client import AgentClient, ConsoleUnavailable, DiscordActor
 from adapters.console import ConsoleTailer, PlayerTracker
-from adapters.engine import ChatOut, Dialect, parse_line, render_outgoing
+from adapters.engine import ChatOut, Dialect, parse_line, render_outgoing, parse_status
 from adapters.registry import catalog as adapter_catalog, resolve as resolve_adapter
 from wings_console import ConsoleStream
 from chat_relay import (
@@ -345,6 +345,10 @@ async def relay_console_lines(
 
     Returns how many events were delivered and whether events above ``limit`` were skipped.
     """
+    status_dialects = [binding["dialect"] for binding in bindings if binding["dialect"].status_query is not None]
+    if status_dialects:
+        # Replies to our own status queries are not chat or events, so they stay out of the relay.
+        lines = [line for line in lines if not any(parse_status(d, [line]) is not None for d in status_dialects)]
     tracker = PLAYER_TRACKERS.setdefault(server_id, PlayerTracker())
     delivered = 0
     skipped = False
@@ -713,9 +717,81 @@ def get_current_uptime(config, server_id: str) -> float:
     return total
 
 # ─── Live Status Embed builder ────────────────────────────────────────────────
+STATUS_QUERY_CACHE: dict[str, tuple[float, tuple[int, int | None] | None]] = {}
+STATUS_QUERY_SECONDS = 15.0
+
+
+def status_dialect(server_id: str) -> Dialect | None:
+    """The game preset of a server with a status command, whether or not chat relay is on."""
+    for binding in AGENT_BINDINGS.get(server_id, []):
+        dialect = binding_dialect(binding)
+        if dialect is not None and dialect.status_query is not None:
+            return dialect
+    return None
+
+
+def reply_lines(before: list[str], after: list[str]) -> list[str]:
+    """The console lines printed after the snapshot taken before a command was sent.
+
+    When the snapshot's last line is no longer in the window, nothing can be told apart from
+    older output, so no reply is assumed.
+    """
+    if not before:
+        return after
+    anchor = before[-1]
+    for index in range(len(after) - 1, -1, -1):
+        if after[index] == anchor:
+            return after[index + 1:]
+    return []
+
+
+def exact_count_text(exact: tuple[int, int | None]) -> str:
+    count, maximum = exact
+    return f"{count}/{maximum}" if maximum else str(count)
+
+
+async def query_server_status(server_id: str, actor: DiscordActor) -> tuple[int, int | None] | None:
+    """Ask the game for its player count with its status command and read the reply from the console.
+
+    Works without chat relay. The command is sent as the requesting user, so the panel's console
+    permission applies; when the command is refused or the game does not answer, this returns
+    None and callers show the tracked player list instead.
+    """
+    dialect = status_dialect(server_id)
+    if dialect is None or cached_state(server_id) != "running":
+        return None
+    now = time.monotonic()
+    cached = STATUS_QUERY_CACHE.get(server_id)
+    if cached is not None and now - cached[0] < STATUS_QUERY_SECONDS:
+        return cached[1]
+    command, _pattern, timeout = dialect.status_query
+    session = await get_http_session()
+    uuid = server_uuid(server_id)
+    try:
+        before = await AGENT_CLIENT.logs(session, uuid)
+        await AGENT_CLIENT.command(session, uuid, command, actor)
+    except Exception:
+        logger.info("Status query for %s was not sent", server_id, exc_info=True)
+        STATUS_QUERY_CACHE[server_id] = (now, None)
+        return None
+    result = None
+    deadline = now + timeout
+    while True:
+        await asyncio.sleep(0.5)
+        try:
+            after = await AGENT_CLIENT.logs(session, uuid)
+        except Exception:
+            after = []
+        result = parse_status(dialect, reply_lines(before, after))
+        if result is not None or time.monotonic() >= deadline:
+            break
+    STATUS_QUERY_CACHE[server_id] = (time.monotonic(), result)
+    return result
+
+
 async def build_status_embed(
     server_id: str, name: str, config: dict, status_data: dict | None = None,
-    locale: str = DEFAULT_LOCALE,
+    locale: str = DEFAULT_LOCALE, actor: DiscordActor | None = None,
 ) -> discord.Embed:
     try:
         status = status_data or await get_server_status(server_id)
@@ -742,8 +818,19 @@ async def build_status_embed(
             inline=True,
         )
 
+        exact = await query_server_status(server_id, actor) if actor is not None and state == "running" else None
         tracker = tracked_players(server_id)
-        if tracker is not None and state == "running":
+        if exact is not None and state == "running":
+            names = tracker.names if tracker is not None else []
+            count = exact_count_text(exact)
+            known_empty = exact[0] == 0 or (tracker is not None and tracker.known)
+            player_list = ", ".join(names) or ("—" if known_empty else translate("info.players_unknown", locale))
+            embed.add_field(
+                name=f"👥 {translate('status.players', locale)} ({count})",
+                value=player_list if len(player_list) <= 1024 else player_list[:1020] + "...",
+                inline=False,
+            )
+        elif tracker is not None and state == "running":
             names = tracker.names
             if tracker.known:
                 count = str(len(names))
@@ -1284,7 +1371,10 @@ async def status_cmd(interaction: discord.Interaction, server_id: str | None = N
         return await interaction.response.send_message(embed=simple_embed(f"❌ {tr(interaction, 'access.denied')}", discord.Color.red()), ephemeral=True)
     await interaction.response.defer()
     name = configured_servers().get(server_id, server_id)
-    embed = await build_status_embed(server_id, name, load_config(), locale=interaction_locale(interaction))
+    embed = await build_status_embed(
+        server_id, name, load_config(), locale=interaction_locale(interaction),
+        actor=discord_actor(interaction) if interaction.guild_id is not None else None,
+    )
     await interaction.followup.send(embed=embed)
 
 
@@ -1392,7 +1482,7 @@ def info_view(mods_url: str | None, locale: str) -> discord.ui.View | None:
 
 def info_embed(name: str, state: str | None, players: list[str] | None, known: bool,
                address: str | None, uptime_seconds: float, locale: str, mods_url: str | None = None,
-               version: str | None = None) -> discord.Embed:
+               version: str | None = None, exact: tuple[int, int | None] | None = None) -> discord.Embed:
     """Shareable summary of one server: state, players, address, mods and uptime."""
     state_key = state if state in ("running", "offline", "starting", "stopping") else "unknown"
     embed = discord.Embed(
@@ -1404,6 +1494,12 @@ def info_embed(name: str, state: str | None, players: list[str] | None, known: b
 
     if state != "running":
         players_name, players_value = translate("info.players", locale), "—"
+    elif exact is not None:
+        players_name = f"{translate('info.players', locale)} ({exact_count_text(exact)})"
+        listed = ", ".join(discord.utils.escape_markdown(p) for p in (players or []))
+        players_value = listed or ("—" if exact[0] == 0 else translate("info.players_unknown", locale))
+        if len(players_value) > 1024:
+            players_value = players_value[:1020] + "..."
     elif players is None:
         players_name, players_value = translate("info.players", locale), translate("info.players_unknown", locale)
     else:
@@ -1489,10 +1585,13 @@ async def info_cmd(interaction: discord.Interaction, server: str | None = None):
     tracker = tracked_players(server)
     players = list(tracker.names) if tracker is not None else None
     known = bool(tracker is not None and tracker.known)
+    exact = None
+    if deferred and state == "running" and interaction.guild_id is not None:
+        exact = await query_server_status(server, discord_actor(interaction))
     mods_url = server_mods_url(server, interaction.guild_id)
     embed = info_embed(name, state, players, known, server_address(server, interaction.guild_id),
                        get_current_uptime(load_config(), server), locale, mods_url,
-                       server_modpack_version(server, interaction.guild_id))
+                       server_modpack_version(server, interaction.guild_id), exact=exact)
     view = info_view(mods_url, locale)
     extra = {"view": view} if view is not None else {}
     if deferred:

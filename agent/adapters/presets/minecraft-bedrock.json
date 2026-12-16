@@ -26,6 +26,11 @@
       "leave": "Player disconnected: {player}, xuid:{*}",
       "server_ready": "Server started.",
       "server_stop": "Server stop requested. || Quit correctly"
+    },
+    "status": {
+      "command": "list",
+      "pattern": "re:^There are (?P<count>\\d+)/(?P<max>\\d+) players",
+      "timeout": 3
     }
   },
   "status": "likely"
