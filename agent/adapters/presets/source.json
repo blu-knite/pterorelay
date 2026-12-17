@@ -39,6 +39,11 @@
       "join": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" entered the game$",
       "leave": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" disconnected",
       "broadcast": "^\"Console<0><Console><Console>\" say \"(?P<message>.*)\"$"
+    },
+    "status": {
+      "command": "status",
+      "pattern": "re:^players\\s*:\\s*(?P<count>\\d+) (?:humans?|active)",
+      "timeout": 3
     }
   },
   "status": "likely"

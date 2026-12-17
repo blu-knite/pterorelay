@@ -20,7 +20,9 @@ import regex
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
 
-from adapters.engine import CUSTOM_DESTINATIONS, CUSTOM_FORMATS, MAX_CUSTOM_TRIGGERS, pattern_sources  # noqa: E402
+from adapters.engine import (  # noqa: E402
+    CUSTOM_DESTINATIONS, CUSTOM_FORMATS, MAX_CUSTOM_TRIGGERS, _compile_all, pattern_sources,
+)
 from adapters.registry import presets as builtin_presets  # noqa: E402
 
 PRESET_DIR = ROOT / "presets"
@@ -110,6 +112,33 @@ def _check_custom_triggers(value: object) -> list[str]:
     return errors
 
 
+def _check_status(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, dict):
+        return ["in.status must be an object with command, pattern and timeout"]
+    errors = []
+    unknown = set(value) - {"command", "pattern", "timeout"}
+    if unknown:
+        errors.append(f"status has unknown fields: {', '.join(sorted(unknown))}")
+    command = value.get("command")
+    if not isinstance(command, str) or not command.strip() or len(command) > 100 or "\n" in command or "\r" in command:
+        errors.append("status.command must be one line of at most 100 characters")
+    pattern = value.get("pattern")
+    if not isinstance(pattern, str) or not pattern.strip():
+        errors.append("status.pattern is required")
+    else:
+        errors += _check_pattern(pattern, "status.pattern")
+        if len(pattern_sources(pattern.strip())) != 1:
+            errors.append("status.pattern must be a single pattern")
+        elif not any("count" in compiled.groupindex for compiled in _compile_all(pattern)):
+            errors.append("status.pattern needs a named group (?P<count>...) for the player count")
+    timeout = value.get("timeout", 3)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= 10:
+        errors.append("status.timeout must be 1 to 10 seconds")
+    return errors
+
+
 def _check_overrides(overrides: object) -> list[str]:
     if overrides is None:
         return []
@@ -133,6 +162,7 @@ def _check_overrides(overrides: object) -> list[str]:
         for item in ignore:
             errors += _check_pattern(item, "ignore pattern")
     errors += _check_custom_triggers(inbound.get("custom_triggers"))
+    errors += _check_status(inbound.get("status"))
     if "out" in overrides and not isinstance(overrides["out"], dict):
         errors.append("overrides.out must be an object")
     avatar = overrides.get("avatar_url")
