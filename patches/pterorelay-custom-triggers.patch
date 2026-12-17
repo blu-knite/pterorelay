@@ -1,0 +1,792 @@
+From d844578e42baa05aa49bf313c7ba3a23e57115c8 Mon Sep 17 00:00:00 2001
+From: Claude <claude@example.com>
+Date: Tue, 15 Dec 2026 19:23:14 +0000
+Subject: [PATCH] Complete custom triggers: webhook format, destination,
+ priority, dedupe, escaping, validation, CS pack, tester
+
+- engine: priority, destination (chat/notification), webhook format, 50-trigger cap, escaped captures
+- bot/relay: notification-channel routing, webhook delivery, duplicate suppression with cooldown
+- preset validator now checks overrides.in.custom_triggers, so trigger packs are CI-validated
+- presets/counter-strike-round-events.json: first trigger pack (unverified)
+- scripts/test_trigger.py: preview triggers against console lines
+- tests/test_custom_triggers.py: 22 tests; README and CHANGELOG updated
+---
+ CHANGELOG.md                                  |  12 +
+ README.md                                     |  42 ++++
+ agent/adapters/engine.py                      |  38 ++-
+ agent/bot.py                                  |  20 +-
+ agent/chat_relay.py                           |  19 ++
+ .../src/client/screens/ServerSettings.tsx     |   2 +-
+ presets/counter-strike-round-events.json      |  80 +++++++
+ presets/index.json                            |   9 +
+ scripts/build_preset_index.py                 |  61 ++++-
+ scripts/test_trigger.py                       |  68 ++++++
+ tests/test_custom_triggers.py                 | 222 ++++++++++++++++++
+ 11 files changed, 563 insertions(+), 10 deletions(-)
+ create mode 100644 presets/counter-strike-round-events.json
+ create mode 100644 scripts/test_trigger.py
+ create mode 100644 tests/test_custom_triggers.py
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8551ef8..8bbc3d6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -5,6 +5,18 @@ there are no breaking changes to presets, the agent API or the extension setting
+ Every release ships the extension (`.pteroext`) and the agent bundle together; the
+ agent updates itself to the extension's version.
+ 
++## Unreleased
++
++- **Custom triggers** are complete: a `webhook` format, a `destination` (chat or notification
++  channel), `priority` for overlapping patterns, duplicate suppression (the same message from
++  one trigger within three seconds is posted once), and a limit of 50 triggers per setup.
++- Text captured from the console is **escaped** before it goes into a trigger message.
++- **Trigger packs:** community setups can carry `custom_triggers`, and CI now validates them.
++  First pack: Counter-Strike map, round and bomb events (unverified).
++- `scripts/test_trigger.py` previews what a trigger does with a console line.
++- The repository is reorganised into `extension/`, `agent/`, `egg/` and `deploy/`. Run Docker
++  Compose with `docker compose -f deploy/docker-compose.yml up -d --build` and keep `.env` in `deploy/`.
++
+ ## 0.6.0 (beta)
+ 
+ - **Modpack version** field in the server's Discord tab, shown by `/info`.
+diff --git a/README.md b/README.md
+index b0e0d20..2f250c5 100644
+--- a/README.md
++++ b/README.md
+@@ -292,6 +292,48 @@ When no game is chosen yet, the **Game** list preselects the preset that matches
+ the server's egg or Docker image (for example a Paper or Forge egg suggests
+ Minecraft: Java Edition). It is only stored when you click **Save integration**.
+ 
++### Custom triggers
++
++A custom trigger turns any console line into a Discord message, for things the built-in events do
++not cover: map changes, round wins, boss spawns, server announcements. Add them as a JSON list in
++the server's advanced game settings (**Custom triggers**):
++
++```json
++[
++  {
++    "id": "round-start",
++    "name": "Round started",
++    "pattern": "re:^Round ([0-9]+) has started",
++    "message": "🏁 Round {1} started on {server}",
++    "format": "embed",
++    "color": "#57F287",
++    "cooldown": 5
++  }
++]
++```
++
++| Field | Meaning |
++| --- | --- |
++| `id`, `name` | Required. The id keeps cooldowns apart; the name is the sender of a `webhook` message. |
++| `pattern` | A pattern like the ones in [Writing patterns](#writing-patterns); one pattern, no `\|\|` alternatives. |
++| `message` | Template. `{1}`, `{2}` are the pattern's groups, `{name}` a named group, `{line}` the whole line, `{server}` the server's name. |
++| `format` | `embed` (default), `plain` or `webhook` (posted by a webhook named after the trigger). |
++| `destination` | `chat` (default) or `notification`, the server's notification channel (the chat channel if none is set). |
++| `color` | `#RRGGBB` for embeds. |
++| `cooldown` | Seconds before this trigger may post again (0 to 3600). |
++| `priority` | Whole number, higher first (-100 to 100). The first matching trigger wins; equal priorities keep their written order. |
++| `enabled` | `false` switches a trigger off without deleting it. |
++
++Built-in events (chat, join, leave, death, …) are matched first, so a custom trigger never
++replaces them. Text captured from the console is escaped, so a player name cannot add links or
++formatting. The same message from one trigger within three seconds is posted once, and at most
++50 triggers are read per setup.
++
++Check patterns before they go live with `python scripts/test_trigger.py --game source 'console line'`
++(add `--pack setup.json` or `--triggers triggers.json` to load yours). Triggers can be shared as a
++trigger pack: a [community setup](#sharing-a-game-setup) with the list under `overrides.in.custom_triggers`,
++checked by CI like any preset. See `presets/counter-strike-round-events.json` for an example.
++
+ ### Sharing a game setup
+ 
+ The community preset library is the [`presets/`](presets/) folder of this
+diff --git a/agent/adapters/engine.py b/agent/adapters/engine.py
+index ede1657..1de2ffb 100644
+--- a/agent/adapters/engine.py
++++ b/agent/adapters/engine.py
+@@ -25,6 +25,12 @@ logger = logging.getLogger("ptero-bot.adapters")
+ PATTERN_TIMEOUT = 0.05
+ 
+ EVENT_KINDS = ("broadcast", "chat", "join", "leave", "advancement", "death", "server_ready", "server_stop")
++# Custom triggers: what a trigger may post, and where. Captured game text is untrusted, so it is
++# escaped before it goes into the template (a player called `[x](http://...)` stays plain text).
++CUSTOM_FORMATS = ("embed", "plain", "webhook")
++CUSTOM_DESTINATIONS = ("chat", "notification")
++MAX_CUSTOM_TRIGGERS = 50
++MARKUP_RE = re.compile(r"([\\*_~`|>\[\]()#])")
+ # Markup our own formatters put before the label (Terraria tags, Unity rich text, § codes).
+ LEADING_MARKUP_RE = re.compile(r"^(?:\[c/[0-9A-Fa-f]{6}:|<color=[^>]*>|§.)+")
+ MAX_PATTERN_LENGTH = 500
+@@ -72,6 +78,8 @@ class GameEvent:
+     custom_format: str = "embed"
+     custom_color: str | None = None
+     custom_cooldown: float = 0
++    custom_name: str | None = None
++    custom_destination: str = "chat"
+ 
+ 
+ @dataclass(frozen=True)
+@@ -165,6 +173,15 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
+     return compiled
+ 
+ 
++def _trigger_list(value: object) -> list:
++    return value[:MAX_CUSTOM_TRIGGERS] if isinstance(value, list) else []
++
++
++def escape_markup(value: str) -> str:
++    """Escape Discord markdown in text taken from the game console."""
++    return MARKUP_RE.sub(r"\\\1", value)
++
++
+ def _line_prefixes(value: object) -> tuple[regex.Pattern, ...]:
+     if value == "auto":
+         return tuple(regex.compile(source) for source in AUTO_PREFIXES)
+@@ -188,7 +205,7 @@ def build_dialect(data: dict) -> Dialect:
+         patterns.extend((kind, compiled) for compiled in _compile_all(raw_patterns.get(kind)))
+     ignore = tuple(compiled for item in inbound.get("ignore") or [] for compiled in _compile_all(item))
+     custom_triggers = []
+-    for item in inbound.get("custom_triggers") or []:
++    for item in _trigger_list(inbound.get("custom_triggers")):
+         if not isinstance(item, dict) or not item.get("enabled", True):
+             continue
+         trigger_id = str(item.get("id") or "")[:64]
+@@ -207,14 +224,22 @@ def build_dialect(data: dict) -> Dialect:
+             cooldown = float(item.get("cooldown") or 0)
+         except (TypeError, ValueError):
+             cooldown = 0
++        try:
++            priority = max(-100, min(100, int(item.get("priority") or 0)))
++        except (TypeError, ValueError):
++            priority = 0
+         config = {
+             "id": trigger_id, "name": name,
+             "message": str(item.get("message") or "{line}")[:1800],
+-            "format": item.get("format") if item.get("format") in ("plain", "embed") else "embed",
++            "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
++            "destination": item.get("destination") if item.get("destination") in CUSTOM_DESTINATIONS else "chat",
++            "priority": priority,
+             "color": item.get("color") if isinstance(item.get("color"), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", item.get("color")) else None,
+             "cooldown": max(0, min(3600, cooldown)),
+         }
+         custom_triggers.append((config, compiled))
++    # Higher priority first; the sort is stable, so equal priorities keep their written order.
++    custom_triggers.sort(key=lambda entry: -entry[0]["priority"])
+     return Dialect(
+         id=str(data.get("id", "generic")),
+         name=str(data.get("name", data.get("id", "Generic"))),
+@@ -285,15 +310,16 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
+         if match is None:
+             continue
+         groups = match.groupdict()
+-        values = {str(index + 1): value or "" for index, value in enumerate(match.groups())}
+-        values.update({key: value or "" for key, value in groups.items()})
+-        values.update({"line": cleaned, "server": "{server}"})
++        values = {str(index + 1): escape_markup(value or "") for index, value in enumerate(match.groups())}
++        values.update({key: escape_markup(value or "") for key, value in groups.items()})
++        values.update({"line": escape_markup(cleaned), "server": "{server}"})
+         template = config["message"]
+         rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
+         return GameEvent(
+             "custom", message=rendered, raw=cleaned, custom_id=config["id"],
+             custom_format=config["format"], custom_color=config["color"],
+-            custom_cooldown=config["cooldown"],
++            custom_cooldown=config["cooldown"], custom_name=config["name"],
++            custom_destination=config["destination"],
+         )
+     return None
+ 
+diff --git a/agent/bot.py b/agent/bot.py
+index 0f7b16a..804b433 100644
+--- a/agent/bot.py
++++ b/agent/bot.py
+@@ -206,6 +206,10 @@ bot = PteroBot(command_prefix="!", intents=intents, max_messages=None)
+ 
+ CHAT_RELAY = ChatRelay(bot)
+ CUSTOM_TRIGGER_LAST_SENT: dict[tuple[str, str, str], float] = {}
++# Console lines are sometimes echoed twice (polling overlap, plugin double logging): the same
++# rendered message from one trigger within this many seconds is posted once.
++CUSTOM_TRIGGER_LAST_TEXT: dict[tuple[str, str, str], tuple[str, float]] = {}
++CUSTOM_DEDUPE_SECONDS = 3.0
+ 
+ 
+ def binding_dialect(binding: dict) -> Dialect | None:
+@@ -296,8 +300,16 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
+     if event.kind == "custom":
+         server_name = configured_servers().get(server_id, server_id)
+         text = (event.message or "").replace("{server}", server_name)
++        if event.custom_destination == "notification":
++            # Same lookup as state notifications; without one the chat channel is used.
++            notification_id = binding["notification_channel_id"] if "notification_channel_id" in binding else guild.get("notification_channel_id")
++            target = bot.get_channel(int(notification_id)) if notification_id else None
++            if isinstance(target, discord.TextChannel):
++                channel = target
+         if event.custom_format == "plain":
+             await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
++        elif event.custom_format == "webhook":
++            await CHAT_RELAY.post_custom(channel, event.custom_name or "Event", text)
+         else:
+             color = int(event.custom_color[1:], 16) if event.custom_color else event_color("server", binding.get("event_colors"))
+             await CHAT_RELAY.post_event(channel, text, color)
+@@ -349,12 +361,16 @@ async def relay_console_lines(
+                 continue
+             if event.kind != "custom" and not feature_enabled(binding, EVENT_FEATURES.get(event.kind, event.kind)):
+                 continue
+-            if event.kind == "custom" and event.custom_cooldown:
++            if event.kind == "custom":
+                 key = (server_id, str(binding.get("id", "")), event.custom_id or "")
+                 now = time.monotonic()
+-                if now - CUSTOM_TRIGGER_LAST_SENT.get(key, 0) < event.custom_cooldown:
++                last_text, last_at = CUSTOM_TRIGGER_LAST_TEXT.get(key, ("", float("-inf")))
++                if event.message == last_text and now - last_at < CUSTOM_DEDUPE_SECONDS:
++                    continue
++                if event.custom_cooldown and now - CUSTOM_TRIGGER_LAST_SENT.get(key, float("-inf")) < event.custom_cooldown:
+                     continue
+                 CUSTOM_TRIGGER_LAST_SENT[key] = now
++                CUSTOM_TRIGGER_LAST_TEXT[key] = (event.message or "", now)
+             if delivered >= limit:
+                 skipped = True
+                 continue
+diff --git a/agent/chat_relay.py b/agent/chat_relay.py
+index 07774c1..0b1a93e 100644
+--- a/agent/chat_relay.py
++++ b/agent/chat_relay.py
+@@ -139,6 +139,25 @@ class ChatRelay:
+             allowed_mentions=discord.AllowedMentions.none(),
+         )
+ 
++    async def post_custom(self, channel: discord.TextChannel, name: str, text: str) -> None:
++        """A custom trigger message sent as ``name`` through the channel webhook."""
++        content = sanitize(text, 1800)
++        if not content:
++            return
++        webhook = await self.webhook_for(channel)
++        if webhook is not None:
++            try:
++                await webhook.send(content, username=webhook_username(name), allowed_mentions=discord.AllowedMentions.none())
++                return
++            except discord.NotFound:
++                self.webhooks.pop(channel.id, None)
++            except discord.HTTPException:
++                logger.warning("Webhook delivery failed in #%s; falling back to a bot message", channel.name)
++        await channel.send(
++            f"**{discord.utils.escape_markdown(webhook_username(name))}**: {content}",
++            allowed_mentions=discord.AllowedMentions.none(),
++        )
++
+     async def post_event(self, channel: discord.TextChannel, text: str, color: int) -> None:
+         await channel.send(
+             embed=discord.Embed(description=text, color=color),
+diff --git a/extension/src/client/screens/ServerSettings.tsx b/extension/src/client/screens/ServerSettings.tsx
+index 749e781..cf37dc1 100644
+--- a/extension/src/client/screens/ServerSettings.tsx
++++ b/extension/src/client/screens/ServerSettings.tsx
+@@ -9,7 +9,7 @@ type Role = { discord_id: string; name: string; managed: boolean };
+ type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
+ type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
+ type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
+-type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed'; color?: string; cooldown?: number }> };
++type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification'; color?: string; cooldown?: number; priority?: number }> };
+ type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null };
+ type PresetStatus = 'verified' | 'likely' | 'unverified';
+ type Adapter = { id: string; name: string; notes?: string; status?: PresetStatus | null; capabilities: string[]; defaults: AdapterConfig };
+diff --git a/presets/counter-strike-round-events.json b/presets/counter-strike-round-events.json
+new file mode 100644
+index 0000000..05f6f05
+--- /dev/null
++++ b/presets/counter-strike-round-events.json
+@@ -0,0 +1,80 @@
++{
++  "format": "pterorelay-game",
++  "version": 1,
++  "name": "Counter-Strike – map, round and bomb events",
++  "description": "Custom triggers for Counter-Strike 1.6 and other Half-Life-engine servers that log in the standard format (log on): map changes, round start, round wins and the bomb planted, defused and exploded. Built from the Half-Life log format but not yet tested on a live server; check the lines with scripts/test_trigger.py and adjust the patterns if your server logs differently.",
++  "author": "PteroRelay contributors",
++  "status": "unverified",
++  "game": "source",
++  "overrides": {
++    "in": {
++      "custom_triggers": [
++        {
++          "id": "map-change",
++          "name": "Map changed",
++          "pattern": "re:^Started map \"(?P<map>[^\"]+)\"",
++          "message": "🗺️ Map changed to **{map}** on {server}",
++          "format": "embed",
++          "color": "#5865F2",
++          "cooldown": 10
++        },
++        {
++          "id": "round-start",
++          "name": "Round started",
++          "pattern": "re:^World triggered \"Round_Start\"",
++          "message": "🏁 A new round has started on {server}",
++          "format": "embed",
++          "color": "#57F287",
++          "cooldown": 5
++        },
++        {
++          "id": "ct-win",
++          "name": "Counter-Terrorists win",
++          "pattern": "re:^Team \"CT\" triggered \"CTs_Win\"",
++          "message": "🔵 Counter-Terrorists win the round",
++          "format": "embed",
++          "color": "#3B82F6",
++          "cooldown": 5
++        },
++        {
++          "id": "t-win",
++          "name": "Terrorists win",
++          "pattern": "re:^Team \"TERRORIST\" triggered \"Terrorists_Win\"",
++          "message": "🟠 Terrorists win the round",
++          "format": "embed",
++          "color": "#F59E0B",
++          "cooldown": 5
++        },
++        {
++          "id": "bomb-planted",
++          "name": "Bomb planted",
++          "pattern": "re:^\"(?P<player>.{1,64}?)<\\d+><[^>]*><[^>]*>\" triggered \"Planted_The_Bomb\"",
++          "message": "💣 **{player}** planted the bomb",
++          "format": "embed",
++          "color": "#ED4245",
++          "cooldown": 5
++        },
++        {
++          "id": "bomb-defused",
++          "name": "Bomb defused",
++          "pattern": "re:^\"(?P<player>.{1,64}?)<\\d+><[^>]*><[^>]*>\" triggered \"Defused_The_Bomb\"",
++          "message": "🛠️ **{player}** defused the bomb",
++          "format": "embed",
++          "color": "#57F287",
++          "cooldown": 5
++        },
++        {
++          "id": "bomb-exploded",
++          "name": "Bomb exploded",
++          "pattern": "re:^Team \"TERRORIST\" triggered \"Target_Bombed\"",
++          "message": "💥 The bomb exploded",
++          "format": "embed",
++          "color": "#ED4245",
++          "cooldown": 5
++        }
++      ]
++    }
++  },
++  "event_colors": null,
++  "disabled_features": []
++}
+diff --git a/presets/index.json b/presets/index.json
+index d042f5b..a960ad9 100644
+--- a/presets/index.json
++++ b/presets/index.json
+@@ -1,6 +1,15 @@
+ {
+   "version": 1,
+   "presets": [
++    {
++      "id": "counter-strike-round-events",
++      "file": "counter-strike-round-events.json",
++      "name": "Counter-Strike – map, round and bomb events",
++      "game": "source",
++      "description": "Custom triggers for Counter-Strike 1.6 and other Half-Life-engine servers that log in the standard format (log on): map changes, round start, round wins and the bomb planted, defused and exploded. Built from the Half-Life log format but not yet tested on a live server; check the lines with scripts/test_trigger.py and adjust the patterns if your server logs differently.",
++      "author": "PteroRelay contributors",
++      "status": "unverified"
++    },
+     {
+       "id": "minecraft-java-me-emotes",
+       "file": "minecraft-java-me-emotes.json",
+diff --git a/scripts/build_preset_index.py b/scripts/build_preset_index.py
+index 0d9c4e5..6deff86 100644
+--- a/scripts/build_preset_index.py
++++ b/scripts/build_preset_index.py
+@@ -20,7 +20,7 @@ import regex
+ ROOT = Path(__file__).resolve().parents[1]
+ sys.path.insert(0, str(ROOT / "agent"))
+ 
+-from adapters.engine import pattern_sources  # noqa: E402
++from adapters.engine import CUSTOM_DESTINATIONS, CUSTOM_FORMATS, MAX_CUSTOM_TRIGGERS, pattern_sources  # noqa: E402
+ from adapters.registry import presets as builtin_presets  # noqa: E402
+ 
+ PRESET_DIR = ROOT / "presets"
+@@ -52,6 +52,64 @@ def _check_pattern(value: object, where: str) -> list[str]:
+     return errors
+ 
+ 
++CUSTOM_TRIGGER_KEYS = {"id", "name", "enabled", "pattern", "message", "format", "destination", "color", "cooldown", "priority"}
++
++
++def _number(value: object) -> bool:
++    return isinstance(value, (int, float)) and not isinstance(value, bool)
++
++
++def _check_custom_triggers(value: object) -> list[str]:
++    if value is None:
++        return []
++    if not isinstance(value, list) or len(value) > MAX_CUSTOM_TRIGGERS:
++        return [f"overrides.in.custom_triggers must be a list of at most {MAX_CUSTOM_TRIGGERS} triggers"]
++    errors, seen = [], set()
++    for number, item in enumerate(value, 1):
++        where = f"custom trigger {number}"
++        if not isinstance(item, dict):
++            errors.append(f"{where} must be an object")
++            continue
++        if set(item) - CUSTOM_TRIGGER_KEYS:
++            errors.append(f"{where} has unknown fields: {', '.join(sorted(set(item) - CUSTOM_TRIGGER_KEYS))}")
++        trigger_id = item.get("id")
++        if not isinstance(trigger_id, str) or not ID_RE.match(trigger_id):
++            errors.append(f"{where}: id must be lowercase letters, digits and dashes (at most 64)")
++        elif trigger_id in seen:
++            errors.append(f"{where}: id {trigger_id!r} is used twice")
++        else:
++            seen.add(trigger_id)
++        name = item.get("name")
++        if not isinstance(name, str) or not name.strip() or len(name) > 80:
++            errors.append(f"{where}: name is required (at most 80 characters)")
++        pattern = item.get("pattern")
++        if not isinstance(pattern, str) or not pattern.strip():
++            errors.append(f"{where}: pattern is required")
++        else:
++            errors += _check_pattern(pattern, f"{where} pattern")
++            if len(pattern_sources(pattern.strip())) != 1:
++                errors.append(f"{where}: use a single pattern, without || alternatives")
++        message = item.get("message")
++        if message is not None and (not isinstance(message, str) or len(message) > 1800):
++            errors.append(f"{where}: message must be a string of at most 1800 characters")
++        if item.get("format") not in (None, *CUSTOM_FORMATS):
++            errors.append(f"{where}: format must be one of {', '.join(CUSTOM_FORMATS)}")
++        if item.get("destination") not in (None, *CUSTOM_DESTINATIONS):
++            errors.append(f"{where}: destination must be one of {', '.join(CUSTOM_DESTINATIONS)}")
++        color = item.get("color")
++        if color is not None and not (isinstance(color, str) and COLOR_RE.match(color)):
++            errors.append(f"{where}: color must be #RRGGBB")
++        cooldown = item.get("cooldown")
++        if cooldown is not None and not (_number(cooldown) and 0 <= cooldown <= 3600):
++            errors.append(f"{where}: cooldown must be 0 to 3600 seconds")
++        priority = item.get("priority")
++        if priority is not None and not (isinstance(priority, int) and not isinstance(priority, bool) and -100 <= priority <= 100):
++            errors.append(f"{where}: priority must be a whole number from -100 to 100")
++        if item.get("enabled") is not None and not isinstance(item["enabled"], bool):
++            errors.append(f"{where}: enabled must be true or false")
++    return errors
++
++
+ def _check_overrides(overrides: object) -> list[str]:
+     if overrides is None:
+         return []
+@@ -74,6 +132,7 @@ def _check_overrides(overrides: object) -> list[str]:
+     else:
+         for item in ignore:
+             errors += _check_pattern(item, "ignore pattern")
++    errors += _check_custom_triggers(inbound.get("custom_triggers"))
+     if "out" in overrides and not isinstance(overrides["out"], dict):
+         errors.append("overrides.out must be an object")
+     avatar = overrides.get("avatar_url")
+diff --git a/scripts/test_trigger.py b/scripts/test_trigger.py
+new file mode 100644
+index 0000000..52a747a
+--- /dev/null
++++ b/scripts/test_trigger.py
+@@ -0,0 +1,68 @@
++"""Try custom triggers against console lines without a running server.
++
++Usage:
++    python scripts/test_trigger.py --game source --pack presets/counter-strike-round-events.json \
++        'L 12/16/2026 - 18:22:49: World triggered "Round_Start"'
++    python scripts/test_trigger.py --game generic --triggers my-triggers.json < console.log
++
++``--pack`` takes a setup file (the *Export setup* format, as in presets/); ``--triggers`` takes a JSON
++array of triggers. Lines come from the arguments, or from standard input when there are none.
++Prints what the agent would do with each line, so patterns can be checked before they go live.
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "agent"))
++
++from adapters.engine import dialect_for, parse_line  # noqa: E402
++from adapters.registry import get_preset  # noqa: E402
++
++
++def load_overrides(args: argparse.Namespace) -> dict:
++    overrides: dict = {}
++    if args.pack:
++        overrides = json.loads(Path(args.pack).read_text(encoding="utf-8")).get("overrides") or {}
++    if args.triggers:
++        triggers = json.loads(Path(args.triggers).read_text(encoding="utf-8"))
++        overrides = {**overrides, "in": {**(overrides.get("in") or {}), "custom_triggers": triggers}}
++    return overrides
++
++
++def describe(event, server: str) -> str:
++    if event is None:
++        return "no event"
++    if event.kind != "custom":
++        return f"built-in event: {event.kind} (a built-in event wins over custom triggers)"
++    text = (event.message or "").replace("{server}", server)
++    details = f"format={event.custom_format} destination={event.custom_destination} cooldown={event.custom_cooldown:g}s"
++    return f"custom trigger {event.custom_id!r}: {details}\n    -> {text}"
++
++
++def main(argv: list[str]) -> int:
++    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    parser.add_argument("--game", default="generic", help="built-in game preset to start from (default: generic)")
++    parser.add_argument("--pack", help="setup file with overrides.in.custom_triggers")
++    parser.add_argument("--triggers", help="JSON file holding an array of triggers")
++    parser.add_argument("--server", default="My Server", help="name used for {server}")
++    parser.add_argument("lines", nargs="*", help="console lines; standard input is read when empty")
++    args = parser.parse_args(argv)
++    preset = get_preset(args.game)
++    if preset is None:
++        print(f"Unknown game preset {args.game!r}", file=sys.stderr)
++        return 2
++    dialect = dialect_for(preset, load_overrides(args))
++    print(f"{len(dialect.custom_triggers)} custom trigger(s) active in the {dialect.name} setup\n")
++    lines = args.lines or [line.rstrip("\n") for line in sys.stdin]
++    for line in lines:
++        print(f"{line}\n  {describe(parse_line(dialect, line), args.server)}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/tests/test_custom_triggers.py b/tests/test_custom_triggers.py
+new file mode 100644
+index 0000000..5fa224f
+--- /dev/null
++++ b/tests/test_custom_triggers.py
+@@ -0,0 +1,222 @@
++import json
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import AsyncMock, MagicMock, patch
++
++import discord
++
++import bot
++from adapters.engine import MAX_CUSTOM_TRIGGERS, dialect_for, parse_line
++from adapters.registry import get_preset, presets
++from scripts.build_preset_index import PRESET_DIR, _check_overrides, validate
++
++
++def dialect(triggers, game="generic"):
++    return dialect_for(get_preset(game), {"in": {"custom_triggers": triggers}})
++
++
++def trigger(**fields):
++    return {"id": "t", "name": "T", "pattern": "re:^boss (.+) spawned$", "message": "{1}", **fields}
++
++
++class EngineTests(unittest.TestCase):
++    def test_numbered_and_named_captures_and_server_placeholder(self):
++        d = dialect([trigger(pattern="re:^Round (?P<n>[0-9]+) on (.+)$", message="Round {n} ({1}) on {2} at {server}")])
++        event = parse_line(d, "Round 3 on dust")
++        self.assertEqual(event.kind, "custom")
++        self.assertEqual(event.message, "Round 3 (3) on dust at {server}")
++        self.assertEqual((event.custom_id, event.custom_name), ("t", "T"))
++
++    def test_template_patterns_work_like_other_patterns(self):
++        d = dialect([trigger(pattern="Changing map to {message}", message="Map: {message}")])
++        self.assertEqual(parse_line(d, "Changing map to dust").message, "Map: dust")
++
++    def test_unknown_placeholders_are_left_alone(self):
++        d = dialect([trigger(message="{1} {nope}")])
++        self.assertEqual(parse_line(d, "boss Ender spawned").message, "Ender {nope}")
++
++    def test_captured_text_cannot_inject_markdown(self):
++        d = dialect([trigger(message="**{1}**")])
++        event = parse_line(d, "boss [free](http://evil.example) *x* de_dust2 spawned")
++        self.assertEqual(event.message, "**\\[free\\]\\(http://evil.example\\) \\*x\\* de\\_dust2**")
++
++    def test_priority_wins_over_order_and_equal_priority_keeps_order(self):
++        low = trigger(id="low", pattern="re:boss", message="low")
++        high = trigger(id="high", pattern="re:spawned", message="high", priority=10)
++        also = trigger(id="also", pattern="re:boss", message="also")
++        self.assertEqual(parse_line(dialect([low, high]), "boss spawned").custom_id, "high")
++        self.assertEqual(parse_line(dialect([low, also]), "boss spawned").custom_id, "low")
++
++    def test_disabled_and_invalid_triggers_are_skipped(self):
++        d = dialect([
++            trigger(id="off", enabled=False, pattern="re:boss"),
++            trigger(id="bad", pattern="re:(unclosed"),
++            trigger(id="two", pattern="a||b"),
++            trigger(id="ok", pattern="re:boss", message="ok"),
++        ])
++        self.assertEqual([config["id"] for config, _ in d.custom_triggers], ["ok"])
++
++    def test_option_values_fall_back_to_safe_defaults(self):
++        d = dialect([trigger(pattern="re:boss", format="bogus", destination="elsewhere", color="red", cooldown=99999, priority="x")])
++        event = parse_line(d, "boss")
++        self.assertEqual((event.custom_format, event.custom_destination, event.custom_color, event.custom_cooldown),
++                         ("embed", "chat", None, 3600))
++        d = dialect([trigger(pattern="re:boss", format="webhook", destination="notification", color="#112233")])
++        event = parse_line(d, "boss")
++        self.assertEqual((event.custom_format, event.custom_destination, event.custom_color),
++                         ("webhook", "notification", "#112233"))
++
++    def test_trigger_count_is_limited(self):
++        many = [trigger(id=f"t{index}", pattern=f"re:^x{index}$") for index in range(MAX_CUSTOM_TRIGGERS + 10)]
++        self.assertEqual(len(dialect(many).custom_triggers), MAX_CUSTOM_TRIGGERS)
++        self.assertEqual(len(dialect_for(get_preset("generic"), {"in": {"custom_triggers": {"id": "x"}}}).custom_triggers), 0)
++
++    def test_builtin_events_win_over_custom_triggers(self):
++        d = dialect([trigger(pattern="re:hi")], game="minecraft-java")
++        self.assertEqual(parse_line(d, "[12:00:02] [Server thread/INFO]: <Steve> hi").kind, "chat")
++
++
++def fake_binding(d, **extra):
++    return {"id": "b1", "dialect": d, "chat_channel_id": "10", "guild_id": "g1", **extra}
++
++
++class RelayTests(unittest.IsolatedAsyncioTestCase):
++    async def relay(self, d, lines):
++        deliver = AsyncMock()
++        with (
++            patch.object(bot, "PLAYER_TRACKERS", {}),
++            patch.object(bot, "deliver_game_event", deliver),
++        ):
++            delivered, _ = await bot.relay_console_lines("abcd1234", [fake_binding(d)], lines)
++        return delivered, deliver
++
++    async def test_identical_messages_within_the_window_are_posted_once(self):
++        d = dialect([trigger(pattern="re:^map (.+)$")])
++        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}):
++            delivered, _ = await self.relay(d, ["map dust", "map dust", "map aztec"])
++        self.assertEqual(delivered, 2)
++
++    async def test_identical_message_is_posted_again_after_the_window(self):
++        d = dialect([trigger(pattern="re:^map (.+)$")])
++        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}) as seen:
++            await self.relay(d, ["map dust"])
++            key = next(iter(seen))
++            seen[key] = (seen[key][0], seen[key][1] - bot.CUSTOM_DEDUPE_SECONDS - 1)
++            delivered, _ = await self.relay(d, ["map dust"])
++        self.assertEqual(delivered, 1)
++
++    async def test_cooldown_drops_different_messages_too(self):
++        d = dialect([trigger(pattern="re:^map (.+)$", cooldown=60)])
++        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}):
++            delivered, _ = await self.relay(d, ["map dust", "map aztec"])
++        self.assertEqual(delivered, 1)
++
++
++class DeliveryTests(unittest.IsolatedAsyncioTestCase):
++    def setUp(self):
++        self.chat = MagicMock(spec=discord.TextChannel)
++        self.chat.send = AsyncMock()
++        self.notify = MagicMock(spec=discord.TextChannel)
++        self.notify.send = AsyncMock()
++        self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock())
++        channels = {10: self.chat, 20: self.notify}
++        self.patches = [
++            patch.object(bot.bot, "get_channel", side_effect=lambda channel_id: channels.get(channel_id)),
++            patch.object(bot, "configured_servers", return_value={"abcd1234": "My Server"}),
++            patch.object(bot, "AGENT_GUILDS", {"g1": {"locale": "en"}}),
++            patch.object(bot, "CHAT_RELAY", self.relay),
++        ]
++        for item in self.patches:
++            item.start()
++            self.addCleanup(item.stop)
++
++    async def deliver(self, binding_extra=None, **fields):
++        d = dialect([trigger(pattern="re:^boss (.+)$", message="{1} on {server}", **fields)])
++        event = parse_line(d, "boss Ender")
++        await bot.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
++
++    async def test_embed_goes_to_the_chat_channel_with_the_server_name(self):
++        await self.deliver(color="#112233")
++        self.relay.post_event.assert_awaited_once_with(self.chat, "Ender on My Server", 0x112233)
++
++    async def test_plain_text_is_sent_without_mentions(self):
++        await self.deliver(format="plain")
++        self.assertEqual(self.chat.send.await_args.args, ("Ender on My Server",))
++        self.assertEqual(self.chat.send.await_args.kwargs["allowed_mentions"].everyone, False)
++
++    async def test_webhook_format_posts_as_the_trigger_name(self):
++        await self.deliver(format="webhook")
++        self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server")
++
++    async def test_notification_destination_uses_the_notification_channel(self):
++        await self.deliver(binding_extra={"notification_channel_id": "20"}, destination="notification")
++        self.relay.post_event.assert_awaited_once()
++        self.assertIs(self.relay.post_event.await_args.args[0], self.notify)
++
++    async def test_notification_destination_falls_back_to_the_chat_channel(self):
++        await self.deliver(destination="notification")
++        self.assertIs(self.relay.post_event.await_args.args[0], self.chat)
++
++
++class ValidatorTests(unittest.TestCase):
++    def errors(self, triggers):
++        return _check_overrides({"in": {"custom_triggers": triggers}})
++
++    def good(self, **fields):
++        return {"id": "round-start", "name": "Round", "pattern": "re:Round (\\d+)", "message": "{1}", **fields}
++
++    def test_valid_triggers_pass(self):
++        self.assertEqual(self.errors([self.good(format="webhook", destination="notification", color="#AABBCC", cooldown=5, priority=-3, enabled=True)]), [])
++
++    def test_problems_are_reported(self):
++        cases = {
++            "unknown fields": self.good(colour="#fff"),
++            "used twice": None,
++            "does not compile": self.good(pattern="re:(x"),
++            "single pattern": self.good(pattern="a||b"),
++            "format must be": self.good(format="rich"),
++            "destination must be": self.good(destination="dm"),
++            "color must be": self.good(color="blue"),
++            "cooldown must be": self.good(cooldown=-1),
++            "priority must be": self.good(priority=1.5),
++            "id must be": self.good(id="Bad Id"),
++        }
++        for expected, item in cases.items():
++            triggers = [self.good(), self.good()] if item is None else [item]
++            with self.subTest(expected):
++                self.assertTrue(any(expected in error for error in self.errors(triggers)), self.errors(triggers))
++
++    def test_not_a_list_is_rejected(self):
++        self.assertTrue(self.errors({"id": "x"}))
++
++
++class PackTests(unittest.TestCase):
++    PACK = PRESET_DIR / "counter-strike-round-events.json"
++
++    def test_pack_is_valid(self):
++        self.assertEqual(validate(self.PACK, set(presets())), [])
++
++    def test_pack_renders_the_expected_messages(self):
++        overrides = json.loads(self.PACK.read_text(encoding="utf-8"))["overrides"]
++        d = dialect_for(get_preset("source"), overrides)
++        prefix = "L 12/16/2026 - 18:22:49: "
++        steve = '"Steve<2><STEAM_0:1:1234><TERRORIST>"'
++        expected = {
++            'Started map "de_dust2" (CRC "-123")': ("map-change", "🗺️ Map changed to **de\\_dust2** on {server}"),
++            'World triggered "Round_Start"': ("round-start", "🏁 A new round has started on {server}"),
++            'Team "CT" triggered "CTs_Win" (CT "5") (T "3")': ("ct-win", "🔵 Counter-Terrorists win the round"),
++            'Team "TERRORIST" triggered "Terrorists_Win" (CT "5") (T "4")': ("t-win", "🟠 Terrorists win the round"),
++            f"{steve} triggered \"Planted_The_Bomb\"": ("bomb-planted", "💣 **Steve** planted the bomb"),
++            f"{steve} triggered \"Defused_The_Bomb\"": ("bomb-defused", "🛠️ **Steve** defused the bomb"),
++            'Team "TERRORIST" triggered "Target_Bombed" (CT "5") (T "3")': ("bomb-exploded", "💥 The bomb exploded"),
++        }
++        for line, (trigger_id, message) in expected.items():
++            with self.subTest(trigger_id):
++                event = parse_line(d, prefix + line)
++                self.assertEqual((event.custom_id, event.message), (trigger_id, message))
++        self.assertEqual(parse_line(d, prefix + f'{steve} say "hi"').kind, "chat")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+

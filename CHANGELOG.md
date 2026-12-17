@@ -5,6 +5,21 @@ there are no breaking changes to presets, the agent API or the extension setting
 Every release ships the extension (`.pteroext`) and the agent bundle together; the
 agent updates itself to the extension's version.
 
+## Unreleased
+
+- **Custom triggers** are complete: a `webhook` format, a `destination` (chat or notification
+  channel), `priority` for overlapping patterns, duplicate suppression (the same message from
+  one trigger within three seconds is posted once), and a limit of 50 triggers per setup.
+- Text captured from the console is **escaped** before it goes into a trigger message.
+- **Trigger packs:** community setups can carry `custom_triggers`, and CI now validates them.
+  First pack: Counter-Strike map, round and bomb events (unverified).
+- `scripts/test_trigger.py` previews what a trigger does with a console line.
+- **Player tracking** for `/status` and `/info`: players already online when the agent starts are
+  counted from the console backlog (without posting them). The list is hidden while the console is
+  not read, instead of showing the last known players, and `Unknown` replaces a false `0+`.
+- The repository is reorganised into `extension/`, `agent/`, `egg/` and `deploy/`. Run Docker
+  Compose with `docker compose -f deploy/docker-compose.yml up -d --build` and keep `.env` in `deploy/`.
+
 ## 0.6.0 (beta)
 
 - **Modpack version** field in the server's Discord tab, shown by `/info`.

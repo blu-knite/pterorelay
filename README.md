@@ -292,6 +292,48 @@ When no game is chosen yet, the **Game** list preselects the preset that matches
 the server's egg or Docker image (for example a Paper or Forge egg suggests
 Minecraft: Java Edition). It is only stored when you click **Save integration**.
 
+### Custom triggers
+
+A custom trigger turns any console line into a Discord message, for things the built-in events do
+not cover: map changes, round wins, boss spawns, server announcements. Add them as a JSON list in
+the server's advanced game settings (**Custom triggers**):
+
+```json
+[
+  {
+    "id": "round-start",
+    "name": "Round started",
+    "pattern": "re:^Round ([0-9]+) has started",
+    "message": "🏁 Round {1} started on {server}",
+    "format": "embed",
+    "color": "#57F287",
+    "cooldown": 5
+  }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | Required. The id keeps cooldowns apart; the name is the sender of a `webhook` message. |
+| `pattern` | A pattern like the ones in [Writing patterns](#writing-patterns); one pattern, no `\|\|` alternatives. |
+| `message` | Template. `{1}`, `{2}` are the pattern's groups, `{name}` a named group, `{line}` the whole line, `{server}` the server's name. |
+| `format` | `embed` (default), `plain` or `webhook` (posted by a webhook named after the trigger). |
+| `destination` | `chat` (default) or `notification`, the server's notification channel (the chat channel if none is set). |
+| `color` | `#RRGGBB` for embeds. |
+| `cooldown` | Seconds before this trigger may post again (0 to 3600). |
+| `priority` | Whole number, higher first (-100 to 100). The first matching trigger wins; equal priorities keep their written order. |
+| `enabled` | `false` switches a trigger off without deleting it. |
+
+Built-in events (chat, join, leave, death, …) are matched first, so a custom trigger never
+replaces them. Text captured from the console is escaped, so a player name cannot add links or
+formatting. The same message from one trigger within three seconds is posted once, and at most
+50 triggers are read per setup.
+
+Check patterns before they go live with `python scripts/test_trigger.py --game source 'console line'`
+(add `--pack setup.json` or `--triggers triggers.json` to load yours). Triggers can be shared as a
+trigger pack: a [community setup](#sharing-a-game-setup) with the list under `overrides.in.custom_triggers`,
+checked by CI like any preset. See `presets/counter-strike-round-events.json` for an example.
+
 ### Sharing a game setup
 
 The community preset library is the [`presets/`](presets/) folder of this

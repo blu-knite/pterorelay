@@ -139,6 +139,25 @@ class ChatRelay:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    async def post_custom(self, channel: discord.TextChannel, name: str, text: str) -> None:
+        """A custom trigger message sent as ``name`` through the channel webhook."""
+        content = sanitize(text, 1800)
+        if not content:
+            return
+        webhook = await self.webhook_for(channel)
+        if webhook is not None:
+            try:
+                await webhook.send(content, username=webhook_username(name), allowed_mentions=discord.AllowedMentions.none())
+                return
+            except discord.NotFound:
+                self.webhooks.pop(channel.id, None)
+            except discord.HTTPException:
+                logger.warning("Webhook delivery failed in #%s; falling back to a bot message", channel.name)
+        await channel.send(
+            f"**{discord.utils.escape_markdown(webhook_username(name))}**: {content}",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
     async def post_event(self, channel: discord.TextChannel, text: str, color: int) -> None:
         await channel.send(
             embed=discord.Embed(description=text, color=color),

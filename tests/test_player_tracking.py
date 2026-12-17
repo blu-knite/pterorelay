@@ -1,0 +1,97 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import bot
+from adapters.console import PlayerTracker
+from adapters.engine import GameEvent
+from i18n import translate
+from adapters.registry import resolve
+from test_chat_relay import binding
+
+JOIN = "[12:00:01] [Server thread/INFO]: {} joined the game"
+LEAVE = "[12:00:02] [Server thread/INFO]: {} left the game"
+STATUS = {"current_state": "running", "resources": {
+    "cpu_absolute": 1.0, "memory_bytes": 0, "disk_bytes": 0, "network_rx_bytes": 0, "network_tx_bytes": 0}}
+
+
+def players_field(embed):
+    return next(field for field in embed.fields if "Players" in field.name or "Igralci" in field.name)
+
+
+class TrackerStateTests(unittest.TestCase):
+    def test_player_list_is_hidden_while_the_console_is_not_read(self):
+        tracker = PlayerTracker()
+        tracker.apply(GameEvent("join", "Steve"))
+        bindings = patch.object(bot, "chat_bindings", return_value=[binding()])
+        with bindings, patch.object(bot, "PLAYER_TRACKERS", {"abcd1234": tracker}), patch.object(bot, "CONSOLE_RELAY_ACTIVE", set()):
+            self.assertIsNone(bot.tracked_players("abcd1234"))
+        with bindings, patch.object(bot, "PLAYER_TRACKERS", {"abcd1234": tracker}), patch.object(bot, "CONSOLE_RELAY_ACTIVE", {"abcd1234"}):
+            self.assertIs(bot.tracked_players("abcd1234"), tracker)
+
+    def test_forget_console_clears_every_piece_of_state(self):
+        tailers, active, trackers = {"s": object()}, {"s"}, {"s": PlayerTracker()}
+        with patch.object(bot, "CONSOLE_TAILERS", tailers), patch.object(bot, "CONSOLE_RELAY_ACTIVE", active), \
+                patch.object(bot, "PLAYER_TRACKERS", trackers):
+            bot.forget_console("s")
+        self.assertEqual((tailers, active, trackers), ({}, set(), {}))
+
+    def test_backlog_applies_joins_and_leaves_in_order(self):
+        tracker = PlayerTracker()
+        dialect = resolve("minecraft-java")
+        bot.track_backlog(dialect, [
+            "[12:00:00] [Server thread/INFO]: Done (3.2s)! For help, type \"help\"",
+            JOIN.format("Steve"), JOIN.format("Alex"), LEAVE.format("Alex"), "[12:00:03] [Server thread/INFO]: <Steve> hi",
+        ], tracker)
+        self.assertEqual(tracker.names, ["Steve"])
+        self.assertTrue(tracker.known)
+
+
+class FirstPollTests(unittest.IsolatedAsyncioTestCase):
+    async def test_players_online_before_the_agent_started_are_counted_and_not_posted(self):
+        client = SimpleNamespace(logs=AsyncMock(return_value=[JOIN.format("Steve"), "[12:00:05] [Server thread/INFO]: <Steve> hi"]))
+        deliver = AsyncMock()
+        tracker_map, tailers = {}, {}
+        with (
+            patch.object(bot, "AGENT_CLIENT", client),
+            patch.object(bot, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
+            patch.object(bot, "get_http_session", AsyncMock()),
+            patch.object(bot, "CONSOLE_TAILERS", tailers),
+            patch.object(bot, "PLAYER_TRACKERS", tracker_map),
+            patch.object(bot, "STATUS_CACHE", {}),
+            patch.object(bot, "CONSOLE_RELAY_ACTIVE", set()),
+            patch.object(bot, "deliver_game_event", deliver),
+        ):
+            await bot.relay_server_console("abcd1234", [binding()])
+        deliver.assert_not_awaited()
+        self.assertEqual(tracker_map["abcd1234"].names, ["Steve"])
+
+
+class EmbedTests(unittest.IsolatedAsyncioTestCase):
+    def info(self, players, known):
+        return bot.info_embed("My", "running", players, known, None, 0, "en")
+
+    def test_info_shows_unknown_instead_of_zero(self):
+        self.assertEqual(players_field(self.info([], False)).value, translate("info.players_unknown", "en"))
+        self.assertIn("(?)", players_field(self.info([], False)).name)
+
+    def test_info_says_nobody_when_the_list_is_known_to_be_empty(self):
+        self.assertEqual(players_field(self.info([], True)).value, translate("info.players_none", "en"))
+        self.assertIn("(0)", players_field(self.info([], True)).name)
+
+    def test_info_counts_known_players(self):
+        self.assertIn("(1)", players_field(self.info(["Steve"], True)).name)
+
+    async def test_status_shows_unknown_when_nothing_is_known(self):
+        with (
+            patch.object(bot, "PLAYER_TRACKERS", {"abcd1234": PlayerTracker()}),
+            patch.object(bot, "CONSOLE_RELAY_ACTIVE", {"abcd1234"}),
+            patch.object(bot, "chat_bindings", return_value=[binding()]),
+        ):
+            embed = await bot.build_status_embed("abcd1234", "My", {"uptime_data": {}}, status_data=STATUS)
+        field = next(f for f in embed.fields if "(?)" in f.name)
+        self.assertEqual(field.value, translate("info.players_unknown", "en"))
+
+
+if __name__ == "__main__":
+    unittest.main()
