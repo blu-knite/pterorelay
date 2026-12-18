@@ -132,8 +132,6 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->agent_online = $lastSeen !== null && $lastSeen->greaterThanOrEqualTo(now()->subSeconds(90));
         $binding->agent_last_seen_at = $iso($binding->agent_last_seen_at);
         $binding->guild_left_at = $iso($binding->guild_left_at);
-        $binding->permissions = DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $binding->id)->get();
-        $binding->available_roles = DB::table('ext_pterorelay_discord_roles')->where('guild_id', $binding->guild_id)->orderByDesc('position')->get();
         $binding->available_channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)->orderBy('position')
             ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
         // Only channel ids, never which server uses them: that may be another customer's.
@@ -177,67 +175,6 @@ Route::get('/settings/library/{presetId}', function (Request $request, Server $s
     return response()->json($fetchLibrary($base.$presets[$presetId]['file']));
 })->where('presetId', '[a-z0-9-]{1,64}');
 
-Route::put('/settings/{bindingId}/roles', function (Request $request, Server $server, int $bindingId) use ($canPower) {
-    abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
-    $binding = DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->where('server_id', $server->id)->first();
-    abort_if($binding === null, 404);
-    $data = $request->validate([
-        'roles' => ['required', 'array', 'max:100'],
-        'roles.*.role_id' => ['required', 'string', 'max:20'],
-        'roles.*.view' => ['required', 'boolean'],
-        'roles.*.power' => ['required', 'boolean'],
-        'roles.*.console' => ['required', 'boolean'],
-        'roles.*.configure' => ['required', 'boolean'],
-        'roles.*.chat' => ['sometimes', 'boolean'],
-        'roles.*.chat_label' => ['sometimes', 'nullable', 'string', 'max:32'],
-        'roles.*.chat_color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-    ]);
-    $roleIds = collect((array) $data['roles'])->pluck('role_id');
-    abort_if($roleIds->duplicates()->isNotEmpty(), 422, 'Each Discord role may only be configured once.');
-    $knownRoleCount = DB::table('ext_pterorelay_discord_roles')
-        ->where('guild_id', $binding->guild_id)
-        ->whereIn('discord_id', $roleIds)
-        ->count();
-    abort_unless($knownRoleCount === $roleIds->count(), 422, 'One or more Discord roles do not belong to this guild.');
-
-    // Discord roles can only receive powers the user has on this server in Pterodactyl, and never
-    // @everyone (its role id equals the guild id).
-    $everyone = DB::table('ext_pterorelay_guilds')->where('id', $binding->guild_id)->value('discord_id');
-    $current = DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $bindingId)->get()->keyBy('discord_role_id');
-    foreach ($data['roles'] as $role) {
-        $previous = $current->get($role['role_id']);
-        abort_if(($role['console'] || $role['power']) && $role['role_id'] === $everyone, 422, 'Console and Power cannot be given to @everyone.');
-        abort_if(
-            (bool) $role['console'] !== (bool) ($previous->can_console ?? false) && !$request->user()->can('control.console', $server),
-            403,
-            'Changing Console for Discord roles requires the console permission on this server.',
-        );
-        abort_if(
-            (bool) $role['power'] !== (bool) ($previous->can_power ?? false) && !$canPower($request, $server),
-            403,
-            'Changing Power for Discord roles requires the start, stop and restart permissions on this server.',
-        );
-    }
-
-    DB::transaction(function () use ($bindingId, $data): void {
-        DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $bindingId)->delete();
-        foreach ($data['roles'] as $role) {
-            $label = trim((string) ($role['chat_label'] ?? ''));
-            DB::table('ext_pterorelay_role_permissions')->insert([
-                'server_guild_id' => $bindingId,
-                'discord_role_id' => $role['role_id'],
-                'can_view' => $role['view'], 'can_power' => $role['power'],
-                'can_console' => $role['console'], 'can_configure' => $role['configure'],
-                'can_chat' => $role['chat'] ?? false,
-                'chat_label' => $label === '' ? null : $label,
-                'chat_color' => isset($role['chat_color']) ? strtoupper($role['chat_color']) : null,
-                'created_at' => now(), 'updated_at' => now(),
-            ]);
-        }
-    });
-    return response()->noContent();
-});
-
 Route::put('/settings/{bindingId}/integration', function (Request $request, Server $server, int $bindingId) use ($decode, $usedChannels) {
     abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
     $binding = DB::table('ext_pterorelay_server_guild as binding')
@@ -252,6 +189,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'game_adapter' => ['present', 'nullable', 'string', 'regex:/^[a-z0-9][a-z0-9-]{0,39}$/'],
         'chat_enabled' => ['required', 'boolean'],
         'chat_channel_id' => ['present', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
+        'command_channel_id' => ['present', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
         'notification_channel_id' => ['sometimes', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
         // Host name, IPv4 or [IPv6], with an optional port: what players type to connect.
         'mods_url' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
@@ -300,6 +238,12 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
             ->where('guild_id', $binding->guild_id)->where('discord_id', $data['chat_channel_id'])->exists(),
         422,
         'The chat channel does not belong to this Discord server.',
+    );
+    abort_if(
+        $data['command_channel_id'] !== null && !DB::table('ext_pterorelay_discord_channels')
+            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['command_channel_id'])->exists(),
+        422,
+        'The command channel does not belong to this Discord server.',
     );
     abort_if(
         ($data['notification_channel_id'] ?? null) !== null && !DB::table('ext_pterorelay_discord_channels')
@@ -365,6 +309,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'game_adapter' => $data['game_adapter'],
         'chat_enabled' => $data['chat_enabled'],
         'chat_channel_id' => $data['chat_channel_id'],
+        'command_channel_id' => $data['command_channel_id'],
         'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),

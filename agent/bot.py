@@ -22,7 +22,7 @@ from adapters.engine import ChatOut, Dialect, parse_line, render_outgoing, parse
 from adapters.registry import catalog as adapter_catalog, resolve as resolve_adapter
 from wings_console import ConsoleStream
 from chat_relay import (
-    ChatRelay, can_chat, chat_identity, chat_role_ids, discord_message_text, event_color, member_roles,
+    ChatRelay, discord_message_text, event_color,
 )
 
 logging.basicConfig(
@@ -159,7 +159,7 @@ def discord_actor(interaction: discord.Interaction) -> DiscordActor:
     return DiscordActor(
         guild_id=str(interaction.guild_id),
         user_id=str(interaction.user.id),
-        role_ids=tuple(str(role.id) for role in getattr(interaction.user, "roles", [])),
+        channel_id=str(interaction.channel_id or ""),
     )
 
 
@@ -255,25 +255,16 @@ async def on_message(message: discord.Message):
     text = discord_message_text(message)
     if not text:
         return
-    roles = member_roles(message.author)
-    role_ids = chat_role_ids(roles, message.guild.id)
     failed = False
     for server_id, binding, dialect in targets:
-        mappings = binding.get("roles", [])
-        if not can_chat(role_ids, mappings):
-            logger.debug("Chat from %s to %s dropped: no chat role", message.author.id, server_id)
-            continue
         if not feature_enabled(binding, "chat_out"):
             continue
-        role, color = chat_identity(roles, mappings)
-        if not feature_enabled(binding, "colors_out"):
-            color = None
-        commands = render_outgoing(dialect, ChatOut(message.author.display_name, text, role, color))
+        commands = render_outgoing(dialect, ChatOut(message.author.display_name, text, None, None))
         if not commands:
             logger.debug("Chat to %s dropped: adapter %s cannot send chat", server_id, dialect.id)
             continue
         try:
-            actor = DiscordActor(str(message.guild.id), str(message.author.id), tuple(sorted(role_ids)))
+            actor = DiscordActor(str(message.guild.id), str(message.author.id), str(message.channel.id))
             await AGENT_CLIENT.chat(await get_http_session(), AGENT_SERVER_UUIDS[server_id], commands, actor)
         except (aiohttp.ClientError, asyncio.TimeoutError, KeyError) as exc:
             failed = True
@@ -649,15 +640,12 @@ def configured_servers() -> dict[str, str]:
 
 
 def has_server_access(interaction: discord.Interaction, server_id: str) -> bool:
-    """A server is visible in a Discord server it is linked to, to roles with View."""
+    """A server's commands are available only in its configured Discord command channel."""
     guild_id = str(interaction.guild_id or "")
-    user_roles = {str(role.id) for role in getattr(interaction.user, "roles", [])}
-    return any(
+    channel_id = str(interaction.channel_id or "")
+    return bool(guild_id and channel_id) and any(
         binding.get("discord_guild_id") == guild_id
-        and any(
-            str(role.get("discord_role_id")) in user_roles and bool(role.get("can_view"))
-            for role in binding.get("roles", [])
-        )
+        and str(binding.get("command_channel_id") or "") == channel_id
         for binding in AGENT_BINDINGS.get(server_id, [])
     )
 
@@ -1401,25 +1389,21 @@ async def uptime_cmd(interaction: discord.Interaction, server_id: str):
     await interaction.followup.send(embed=embed)
 
 
-def chat_channel_server(guild_id: object, channel_id: object) -> str | None:
-    """The linked server whose game chat is relayed in this Discord channel.
-
-    Only relaying servers count: with chat off, the resolved channel may just be the Discord
-    server's default channel, and /info there must not open the server to everyone.
-    """
+def command_channel_server(guild_id: object, channel_id: object) -> str | None:
+    """The server bound to this exact Discord command channel."""
     if guild_id is None or channel_id is None:
         return None
     for server_id, bindings in AGENT_BINDINGS.items():
         for binding in bindings:
-            if (binding.get("discord_guild_id") == str(guild_id) and binding.get("chat_enabled") and binding.get("chat_channel_id")
-                    and str(binding["chat_channel_id"]) == str(channel_id)):
+            if (binding.get("discord_guild_id") == str(guild_id)
+                    and str(binding.get("command_channel_id") or "") == str(channel_id)):
                 return server_id
     return None
 
 
 def info_server_for(guild_id: object, channel_id: object, visible_server_ids: list[str]) -> str | None:
     """Server for /info without a choice: the one whose chat channel this is, else the only visible one."""
-    in_channel = chat_channel_server(guild_id, channel_id)
+    in_channel = command_channel_server(guild_id, channel_id)
     if in_channel is not None:
         return in_channel
     return visible_server_ids[0] if len(visible_server_ids) == 1 else None
@@ -1846,10 +1830,6 @@ async def sync_agent_heartbeat():
     guilds = [{
         "id": str(guild.id),
         "name": guild.name,
-        "roles": [
-            {"id": str(role.id), "name": role.name, "position": role.position, "managed": role.managed}
-            for role in guild.roles
-        ],
         "channels": [
             {
                 "id": str(channel.id), "name": channel.name[:100], "position": channel.position,

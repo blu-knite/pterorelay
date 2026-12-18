@@ -42,7 +42,6 @@ final class AdminController
                     'bot' => $decode($agent->bot), 'diagnostics' => $decode($agent->diagnostics),
                 ]),
             'guilds' => DB::table('ext_pterorelay_guilds')->get()->map(function (object $guild): object {
-                $guild->roles = DB::table('ext_pterorelay_discord_roles')->where('guild_id', $guild->id)->orderByDesc('position')->get();
                 $guild->channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $guild->id)->orderBy('position')
                     ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
                 return $guild;

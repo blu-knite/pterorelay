@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { Button, ServerContentBlock, Spinner, http, httpErrorToHuman, toast, useCurrentServerRequired, useExtensionTranslation } from '@pterodactyl/sdk';
 
-type Permission = {
-    discord_role_id: string; can_view: boolean; can_power: boolean; can_console: boolean; can_configure: boolean;
-    can_chat?: boolean; chat_label?: string | null; chat_color?: string | null;
-};
-type Role = { discord_id: string; name: string; managed: boolean };
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
 type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
@@ -20,10 +15,10 @@ const STATUS_TEXT: Record<PresetStatus, string> = {
 };
 type EventKey = 'join' | 'leave' | 'death' | 'advancement' | 'broadcast' | 'server';
 type Binding = {
-    id: number; guild_name: string; permissions: Permission[]; available_roles: Role[];
+    id: number; guild_name: string;
     available_channels: Channel[]; adapters: Adapter[]; game_adapter: string | null;
     adapter_config: AdapterConfig | null; event_colors: Partial<Record<EventKey, string>> | null;
-    chat_enabled: boolean; chat_channel_id: string | null; integration_channel_id: string | null;
+    chat_enabled: boolean; chat_channel_id: string | null; command_channel_id: string | null; integration_channel_id: string | null;
     /** This server's start/stop channel; null uses the Discord server's notification channel. */
     notification_channel_id?: string | null;
     /** The Discord server's notification channel, when the panel reports it. */
@@ -36,8 +31,6 @@ type Binding = {
     show_version?: boolean;
     /** Changing the modpack version is posted in the chat channel. */
     announce_updates?: boolean;
-    /** Role pinged by the update announcement; null pings nobody. */
-    update_role_id?: string | null;
     /** The Discord server's id, which is also its @everyone role id. */
     discord_id?: string;
     /** Chat channels other relaying servers of this Discord server use; ids only. */
@@ -142,7 +135,6 @@ export default function ServerSettings() {
         </div>{bindings.map((binding) => <div key={binding.id} className="prelay:grid prelay:gap-4">
             <BotStatusBanner binding={binding} onShowInvite={() => setShowLink(true)} />
             <IntegrationEditor base={base} binding={binding} canConsole={canConsole} onSaved={load} />
-            <RoleEditor base={base} binding={binding} onSaved={load} />
         </div>)}</div>
     </ServerContentBlock>;
 }
@@ -329,15 +321,13 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [disabled, setDisabled] = useState<string[]>(binding.disabled_features ?? []);
     const toggleFeature = (feature: string) => setDisabled((current) => current.includes(feature) ? current.filter((item) => item !== feature) : [...current, feature]);
     const [channelId, setChannelId] = useState(binding.chat_channel_id ?? '');
+    const [commandChannelId, setCommandChannelId] = useState(binding.command_channel_id ?? '');
     const [notificationId, setNotificationId] = useState(binding.notification_channel_id ?? '');
     const [address, setAddress] = useState(binding.address ?? '');
     const [modsUrl, setModsUrl] = useState(binding.mods_url ?? '');
     const [modpackVersion, setModpackVersion] = useState(binding.modpack_version ?? '');
     const [showVersion, setShowVersion] = useState(binding.show_version ?? true);
     const [announceUpdates, setAnnounceUpdates] = useState(binding.announce_updates ?? false);
-    const [updateRoleId, setUpdateRoleId] = useState(binding.update_role_id ?? '');
-    // Same order as the roles table; @everyone and bot-managed roles cannot be pinged for updates.
-    const pingRoles = binding.available_roles.filter((role) => !role.managed && role.discord_id !== binding.discord_id && role.name !== '@everyone');
     const [colors, setColors] = useState<Record<EventKey, string>>({ ...EVENT_DEFAULTS, ...(binding.event_colors ?? {}) } as Record<EventKey, string>);
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
     const [showAdvanced, setShowAdvanced] = useState(false);
@@ -472,13 +462,13 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 game_adapter: adapterId || null,
                 chat_enabled: chatEnabled && Boolean(adapterId),
                 chat_channel_id: channelId || null,
+                command_channel_id: commandChannelId || null,
                 notification_channel_id: notificationId || null,
                 address: address.trim() || null,
                 mods_url: modsUrl.trim() || null,
                 modpack_version: modpackVersion.trim() || null,
                 show_version: showVersion,
                 announce_updates: announceUpdates,
-                update_role_id: announceUpdates ? updateRoleId || null : binding.update_role_id ?? null,
                 event_colors: Object.keys(changedColors).length ? changedColors : null,
                 disabled_features: disabled,
                 // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
@@ -493,7 +483,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         }
     };
     const unlink = async () => {
-        if (saving || !window.confirm(`Unlink ${binding.guild_name}? Its roles and settings for this server are deleted.`)) return;
+        if (saving || !window.confirm(`Unlink ${binding.guild_name} from this server?`)) return;
         setSaving(true);
         try {
             await http.delete(`${base}/${binding.id}`);
@@ -532,6 +522,14 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 {suggested && adapterId === suggested.id && binding.suggested_adapter && <span className="prelay:text-xs prelay:text-muted-foreground">
                     Suggested from the server's {binding.suggested_adapter.source === 'egg' ? 'egg' : 'Docker image'}: {binding.suggested_adapter.value}. Click Save integration to use it.
                 </span>}
+            </label>
+            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Command channel
+                <select className={fieldClass} value={commandChannelId} onChange={(event) => setCommandChannelId(event.target.value)}>
+                    <option value="">Not set (Discord commands disabled)</option>
+                    {channels.filter((channel) => channel.can_send || channel.discord_id === commandChannelId).map((channel) =>
+                        <option key={channel.discord_id} value={channel.discord_id}>#{channel.name}</option>)}
+                </select>
+                <span className="prelay:text-xs prelay:text-muted-foreground">Only slash commands for this game server work in this channel. Manage channel visibility and access using Discord permissions. Leave unset to disable power and console commands.</span>
             </label>
             <label className="prelay:grid prelay:gap-1 prelay:text-sm">Chat channel
                 <select className={fieldClass} value={channelId} onChange={(event) => setChannelId(event.target.value)}>
@@ -575,12 +573,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     </span>
                     <span className="prelay:text-xs prelay:text-muted-foreground">When you change the modpack version, the bot posts it in this server's chat channel.</span>
                 </label>
-                {announceUpdates && <label className="prelay:grid prelay:gap-1">Ping role
-                    <select className={fieldClass} value={updateRoleId} onChange={(event) => setUpdateRoleId(event.target.value)}>
-                        <option value="">No ping</option>
-                        {pingRoles.map((role) => <option key={role.discord_id} value={role.discord_id}>{role.name.startsWith('@') ? role.name : `@${role.name}`}</option>)}
-                    </select>
-                </label>}
             </div>
         </div>
         {adapter && <>
@@ -695,58 +687,3 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     </div>;
 }
 
-function RoleEditor({ base, binding, onSaved }: { base: string; binding: Binding; onSaved: () => Promise<void> }) {
-    const { t } = useExtensionTranslation('messages');
-    const existing = new Map(binding.permissions.map((item) => [item.discord_role_id, item]));
-    const [rows, setRows] = useState(() => binding.available_roles.filter((role) => !role.managed).map((role) => {
-        const current = existing.get(role.discord_id);
-        return {
-            role, view: Boolean(current?.can_view), power: Boolean(current?.can_power), console: Boolean(current?.can_console),
-            configure: Boolean(current?.can_configure), chat: Boolean(current?.can_chat),
-            chat_label: current?.chat_label ?? '', chat_color: current?.chat_color ?? '',
-        };
-    }));
-    const [saving, setSaving] = useState(false);
-    const toggle = (index: number, key: 'view' | 'power' | 'console' | 'configure' | 'chat') => setRows((current) => current.map((row, i) => i === index ? { ...row, [key]: !row[key] } : row));
-    const setText = (index: number, key: 'chat_label' | 'chat_color', value: string) => setRows((current) => current.map((row, i) => i === index ? { ...row, [key]: value } : row));
-    const save = async () => {
-        if (saving) return;
-        if (rows.some((row) => row.chat_color && !/^#[0-9A-Fa-f]{6}$/.test(row.chat_color))) {
-            toast.error('Chat colours must look like #RRGGBB.');
-            return;
-        }
-        setSaving(true);
-        try {
-            await http.put(`${base}/${binding.id}/roles`, {
-                roles: rows.map((row) => ({
-                    role_id: row.role.discord_id, view: row.view, power: row.power, console: row.console, configure: row.configure,
-                    chat: row.chat, chat_label: row.chat_label.trim() || null, chat_color: row.chat_color || null,
-                })),
-            });
-            toast.success('Discord role permissions saved.');
-            await onSaved();
-        } catch (error) {
-            toast.error(httpErrorToHuman(error));
-        } finally {
-            setSaving(false);
-        }
-    };
-    return <div className="prelay:overflow-auto prelay:rounded-lg prelay:border prelay:border-border prelay:bg-card prelay:p-6 prelay:text-foreground">
-        <h2 className="prelay:mb-2 prelay:text-lg prelay:font-semibold">{binding.guild_name} · Roles</h2>
-        <p className="prelay:mb-4 prelay:text-sm prelay:text-muted-foreground">Chat: roles allowed to talk to the server (if none are ticked, everyone in the chat channel can). Label and colour replace the role name and colour shown in-game.</p>
-        <table className="prelay:w-full prelay:min-w-xl prelay:text-left"><thead><tr><th className="prelay:py-2">Discord role</th>{['View', 'Power', 'Console', 'Configure', 'Chat'].map((x) => <th className="prelay:px-2 prelay:text-center" key={x}>{x}</th>)}<th className="prelay:px-2">In-game label</th><th className="prelay:px-2">Colour</th></tr></thead>
-            <tbody>{rows.map((row, index) => <tr key={row.role.discord_id} className="prelay:border-t prelay:border-border"><td className="prelay:py-3">{row.role.name.startsWith('@') ? row.role.name : `@${row.role.name}`}</td>{(['view', 'power', 'console', 'configure', 'chat'] as const).map((key) => <td className="prelay:px-2 prelay:text-center" key={key}><input aria-label={`${row.role.name}: ${key}`} type="checkbox" checked={row[key]} onChange={() => toggle(index, key)} /></td>)}
-                <td className="prelay:px-2"><input className={fieldClass} maxLength={32} placeholder={row.role.name} value={row.chat_label} onChange={(event) => setText(index, 'chat_label', event.target.value)} /></td>
-                <td className="prelay:px-2"><div className="prelay:flex prelay:items-center prelay:gap-2">
-                    {row.chat_color ? <>
-                        <input aria-label={`${row.role.name}: colour`} type="color" value={row.chat_color} onChange={(event) => setText(index, 'chat_color', event.target.value.toUpperCase())} />
-                        <button type="button" className="prelay:text-xs prelay:underline" onClick={() => setText(index, 'chat_color', '')}>Reset</button>
-                    </> : <button type="button" title="The role's own Discord colour is used. Click to choose a different colour."
-                        className="prelay:rounded prelay:border prelay:border-dashed prelay:border-border prelay:px-2 prelay:py-1 prelay:text-xs prelay:text-muted-foreground"
-                        onClick={() => setText(index, 'chat_color', '#5865F2')}>Discord colour</button>}
-                </div></td>
-            </tr>)}</tbody>
-        </table>{rows.length === 0 && <p className="prelay:py-4 prelay:text-sm prelay:text-muted-foreground">No assignable Discord roles are available.</p>}
-        <div className="prelay:mt-4"><Button disabled={saving} onClick={() => void save()}>{t('save')}</Button></div>
-    </div>;
-}

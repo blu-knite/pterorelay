@@ -30,11 +30,6 @@ final readonly class AgentController
             'guilds' => ['sometimes', 'array', 'max:1000'],
             'guilds.*.id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
             'guilds.*.name' => ['required', 'string', 'max:100'],
-            'guilds.*.roles' => ['sometimes', 'array', 'max:500'],
-            'guilds.*.roles.*.id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
-            'guilds.*.roles.*.name' => ['required', 'string', 'max:100'],
-            'guilds.*.roles.*.position' => ['required', 'integer', 'min:0'],
-            'guilds.*.roles.*.managed' => ['required', 'boolean'],
             'guilds.*.channels' => ['sometimes', 'array', 'max:500'],
             'guilds.*.channels.*.id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
             'guilds.*.channels.*.name' => ['required', 'string', 'max:100'],
@@ -109,24 +104,6 @@ final readonly class AgentController
                     DB::table('ext_pterorelay_guilds')->where('id', $guildId)->update(['name' => $guildData['name'], 'left_at' => null, 'updated_at' => now()]);
                 }
 
-                $roleIds = [];
-                foreach ($guildData['roles'] ?? [] as $role) {
-                    $roleIds[] = $role['id'];
-                    DB::table('ext_pterorelay_discord_roles')->upsert([[
-                        'guild_id' => $guildId, 'discord_id' => $role['id'], 'name' => $role['name'],
-                        'position' => $role['position'], 'managed' => $role['managed'],
-                        'created_at' => now(), 'updated_at' => now(),
-                    ]], ['guild_id', 'discord_id'], ['name', 'position', 'managed', 'updated_at']);
-                }
-
-                if (array_key_exists('roles', $guildData)) {
-                    $stale = DB::table('ext_pterorelay_discord_roles')->where('guild_id', $guildId);
-                    if ($roleIds !== []) {
-                        $stale->whereNotIn('discord_id', $roleIds);
-                    }
-                    $stale->delete();
-                }
-
                 if (array_key_exists('channels', $guildData)) {
                     $channelIds = [];
                     foreach ($guildData['channels'] as $channel) {
@@ -147,7 +124,7 @@ final readonly class AgentController
 
             if (array_key_exists('guilds', $data)) {
                 // Guilds the bot no longer reports were left (kicked or removed); keep them for 30 days, then drop
-                // them with everything linked to them (bindings, role permissions, channels, link codes cascade).
+                // them with their bindings, channels and link codes.
                 $reported = array_map(fn (array $guild): string => (string) $guild['id'], $data['guilds']);
                 DB::table('ext_pterorelay_guilds')->where('agent_id', $agent->id)->whereNull('left_at')
                     ->when($reported !== [], fn ($query) => $query->whereNotIn('discord_id', $reported))
@@ -179,7 +156,7 @@ final readonly class AgentController
             ->when($agent->server_uuid, fn ($query) => $query->where('servers.uuid', '!=', $agent->server_uuid))
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
-                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features',
+                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.command_channel_id',
                 DB::raw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as chat_channel_id'),
                 DB::raw('COALESCE(binding.notification_channel_id, guild.notification_channel_id) as notification_channel_id'),
                 'binding.address', 'binding.mods_url', 'binding.modpack_version', 'servers.uuid', 'servers.name',
@@ -187,8 +164,6 @@ final readonly class AgentController
             ])->get()->map(function (object $binding): object {
                 // Short identifier is the UUID's first segment (uuidShort); derived to avoid relying on the column name.
                 $binding->identifier = substr((string) $binding->uuid, 0, 8);
-                $binding->roles = DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $binding->id)
-                    ->get(['discord_role_id', 'can_view', 'can_power', 'can_console', 'can_configure', 'can_chat', 'chat_label', 'chat_color']);
                 $binding->adapter_config = self::decodeJson($binding->adapter_config);
                 $binding->event_colors = self::decodeJson($binding->event_colors);
                 $binding->disabled_features = self::decodeJson($binding->disabled_features) ?? [];
@@ -207,8 +182,6 @@ final readonly class AgentController
         $data = $request->validate([
             'guild_id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
             'discord_user_id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
-            'role_ids' => ['present', 'array', 'max:250'],
-            'role_ids.*' => ['string', 'regex:/^\d{1,20}$/'],
             'commands' => ['required', 'array', 'min:1', 'max:3'],
             'commands.*' => ['required', 'string', 'max:4000', 'not_regex:/[\x00-\x1f\x7f]/'],
         ]);
@@ -231,11 +204,6 @@ final readonly class AgentController
         foreach ($data['commands'] as $command) {
             abort_unless(str_starts_with($command, $prefix), 422, 'The chat command does not match the configured broadcast command.');
         }
-
-        // Without any chat role configured everyone may chat; otherwise one of the roles is required.
-        $chatRoles = DB::table('ext_pterorelay_role_permissions')
-            ->where('server_guild_id', $binding->id)->where('can_chat', true)->pluck('discord_role_id')->all();
-        abort_if($chatRoles !== [] && array_intersect($chatRoles, $data['role_ids']) === [], 403, 'Discord role may not chat with this server.');
 
         $this->throttle("chat:{$server->uuid}", 30);
         $this->throttle("chat:{$server->uuid}:{$data['discord_user_id']}", 10);
@@ -422,7 +390,7 @@ final readonly class AgentController
     public function power(Request $request, Server $server, SendsServerPower $power): Response
     {
         $data = $request->validate($this->actorRules() + ['signal' => ['required', 'in:start,stop,restart,kill']]);
-        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id'], $data['role_ids'], 'can_power');
+        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id'], $data['channel_id']);
         $this->throttle("power:{$server->uuid}:{$data['guild_id']}:{$data['discord_user_id']}", 6);
 
         return $this->audit($server, $data, 'power.'.$data['signal'], fn () => $power->send($server, $data['signal']));
@@ -433,7 +401,7 @@ final readonly class AgentController
         $data = $request->validate($this->actorRules() + [
             'command' => ['required', 'string', 'max:500', 'not_regex:/[\x00-\x1f\x7f]/'],
         ]);
-        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id'], $data['role_ids'], 'can_console');
+        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id'], $data['channel_id']);
         $this->throttle("command:{$server->uuid}:{$data['guild_id']}:{$data['discord_user_id']}", 20);
 
         return $this->audit($server, $data, 'console.command', fn () => $commands->send($server, $data['command']), [
@@ -447,27 +415,24 @@ final readonly class AgentController
         return [
             'guild_id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
             'discord_user_id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
-            'role_ids' => ['required', 'array', 'max:100'],
-            'role_ids.*' => ['required', 'string', 'distinct', 'regex:/^\d{1,20}$/'],
+            'channel_id' => ['required', 'string', 'regex:/^\d{1,20}$/'],
         ];
     }
 
-    /** @param list<string> $roleIds */
-    private function authorizeDiscord(Agent $agent, Server $server, string $guildId, array $roleIds, string $permission): void
+    /** Commands are accepted only in the exact channel configured for this server binding. */
+    private function authorizeDiscord(Agent $agent, Server $server, string $guildId, string $channelId): void
     {
         $this->refuseOwnServer($agent, $server);
-        abort_if($roleIds === [], 403, 'No Discord role was supplied.');
         $allowed = DB::table('ext_pterorelay_server_guild as binding')
             ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
-            ->join('ext_pterorelay_role_permissions as role', 'role.server_guild_id', '=', 'binding.id')
-            ->join('ext_pterorelay_discord_roles as known_role', function ($join): void {
-                $join->on('known_role.guild_id', '=', 'guild.id')
-                    ->on('known_role.discord_id', '=', 'role.discord_role_id');
-            })
-            ->where('guild.agent_id', $agent->id)->where('binding.server_id', $server->id)
-            ->where('binding.enabled', true)->where('guild.discord_id', $guildId)
-            ->whereIn('role.discord_role_id', $roleIds)->where("role.{$permission}", true)->exists();
-        abort_unless($allowed, 403, 'Discord role does not grant this permission.');
+            ->where('guild.agent_id', $agent->id)
+            ->where('binding.server_id', $server->id)
+            ->where('binding.enabled', true)
+            ->where('guild.discord_id', $guildId)
+            ->whereNotNull('binding.command_channel_id')
+            ->where('binding.command_channel_id', $channelId)
+            ->exists();
+        abort_unless($allowed, 403, 'This Discord channel is not authorized for this server.');
     }
 
     /** The agent must never stop, restart or send commands to the server it runs on. */
