@@ -212,7 +212,7 @@ Chat only uses the Wings console:
     panel every `CONSOLE_POLL_SECONDS` (3 by default) until the websocket is back.
     `CONSOLE_MODE` switches this off or makes polling the only method.
 
-### Presets
+### Built-in game adapters
 
 | Game | Discord → game | Game → Discord | Status |
 | --- | --- | --- | --- |
