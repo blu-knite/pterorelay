@@ -313,8 +313,7 @@ formatting. The same message from one trigger within three seconds is posted onc
 
 Check patterns before they go live with `python scripts/test_trigger.py --game source 'console line'`
 (add `--pack setup.json` or `--triggers triggers.json` to load yours). Triggers can be shared as a
-trigger pack: a shared JSON game setup with the list under `overrides.in.custom_triggers`,
-validated by the repository's adapter tests. See `presets/counter-strike-round-events.json` for an example.
+trigger pack: a shared JSON game setup with the list under `overrides.in.custom_triggers`. See `presets/counter-strike-round-events.json` for an example.
 
 ## Alternative: run the agent with Docker
 
