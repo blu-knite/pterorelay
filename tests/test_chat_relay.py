@@ -19,7 +19,7 @@ def fake_message(content="hello", channel_id=555, guild_id=777, roles=()):
 def binding(**overrides):
     data = {
         "chat_enabled": True, "chat_channel_id": "555", "discord_guild_id": "777", "guild_id": 1,
-        "roles": [], "dialect": resolve("minecraft-java"), "event_colors": None,
+        "dialect": resolve("minecraft-java"), "event_colors": None,
     }
     data.update(overrides)
     return data
