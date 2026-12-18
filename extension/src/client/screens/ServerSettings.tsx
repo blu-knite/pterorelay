@@ -26,8 +26,6 @@ type Binding = {
     /** Where players connect (host or host:port), shown by /info in Discord. */
     address?: string | null;
     mods_url?: string | null;
-    /** The Discord server's id, which is also its @everyone role id. */
-    discord_id?: string;
     /** Chat channels other relaying servers of this Discord server use; ids only. */
     used_channels?: string[];
     disabled_features: string[];
