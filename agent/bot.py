@@ -75,7 +75,7 @@ AGENT_SERVER_NAMES: dict[str, str] = {}
 AGENT_GUILDS: dict[str, dict] = {}
 
 # Local state of the agent: recorded uptime, the live status embeds it keeps updated and the
-# last modpack version announced per binding. Everything else (servers, roles, channels) comes
+# last modpack version announced per binding. Server bindings and channel settings come
 # from the panel.
 DEFAULT_CONFIG = {
     "status_messages": {},
@@ -94,7 +94,7 @@ def load_config():
         raise RuntimeError(f"Could not read the configuration: {path}: {exc}") from exc
     if not isinstance(config, dict):
         raise RuntimeError(f"The configuration must be a JSON object: {path}")
-    # Older agents also stored servers, roles and channels here; those now come from the panel.
+    # Older agents also stored server and channel settings here; those now come from the panel.
     return {key: config.get(key, default.copy()) for key, default in DEFAULT_CONFIG.items()}
 
 def save_config(config):
@@ -1522,7 +1522,7 @@ def info_embed(name: str, state: str | None, players: list[str] | None, known: b
 @app_commands.autocomplete(server=server_autocomplete)
 async def info_cmd(interaction: discord.Interaction, server: str | None = None):
     locale = interaction_locale(interaction)
-    in_channel = chat_channel_server(interaction.guild_id, interaction.channel_id)
+    in_channel = command_channel_server(interaction.guild_id, interaction.channel_id)
     if server is None:
         visible = sorted(
             ((sid, name) for sid, name in configured_servers().items() if has_server_access(interaction, sid)),
@@ -1588,7 +1588,7 @@ async def info_cmd(interaction: discord.Interaction, server: str | None = None):
 @app_commands.describe(server_id="Select a server", command="A single console command")
 @app_commands.autocomplete(server_id=server_autocomplete)
 async def console_cmd(interaction: discord.Interaction, server_id: str, command: str):
-    # The panel checks the Console permission of the member's roles.
+    # The panel independently checks the configured command channel.
     if not has_server_access(interaction, server_id):
         return await interaction.response.send_message(
             embed=simple_embed(tr(interaction, "access.denied"), discord.Color.red()), ephemeral=True
