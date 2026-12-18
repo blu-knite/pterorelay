@@ -32,7 +32,6 @@ return new class extends Migration {
 
     public function down(): void
     {
-        // Intentionally irreversible: restoring deleted role mappings and announcement
-        // preferences would require inventing configuration that no longer exists.
+        throw new \\LogicException('This cleanup migration is irreversible; legacy role and modpack data cannot be restored.');
     }
 };
