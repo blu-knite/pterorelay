@@ -34,15 +34,13 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -r agent/requirements.txt
           PYTHONPATH=agent python -m unittest discover -s tests -v
-          python -m py_compile agent/bot.py agent/agent_client.py agent/chat_relay.py agent/wings_console.py agent/i18n.py agent/update_agent.py agent/adapters/*.py
+          python -m compileall -q agent
 
-      # Clones the panel into .panel (its SDK is not on npm yet), then runs PHPStan and the
-      # extension's Pest tests against it in Docker with a MySQL container.
+      # Clone the panel because its SDK is not published on npm. Run PHPStan and
+      # the extension's Pest tests against both the development branch and latest release.
       - name: PHPStan and PHP tests against the panel
         run: python scripts/panel_check.py --panel-ref 2.0-develop
 
-      # Users install tagged panel releases; check the newest one too. The frontend below is
-      # then built against that release's SDK.
       - name: PHPStan and PHP tests against the latest panel release
         run: python scripts/panel_check.py --panel-ref latest-release
 
@@ -65,7 +63,8 @@ jobs:
           if [[ "$RELEASE_TAG" == v* ]]; then VERSION="$RELEASE_TAG"; else VERSION="v$(python -c "import json;print(json.load(open('extension/extension.json'))['version'])")"; fi
           python scripts/package_extension.py extension "release/pterorelay-discord-${VERSION}.pteroext" --version "$VERSION"
           cp "release/pterorelay-discord-${VERSION}.pteroext" release/pterorelay-discord.zip
-          sed "s|context: \.\.|context: .|; /dockerfile: deploy\/Dockerfile/d" deploy/docker-compose.yml > release/docker-compose.yml && cp deploy/.env.example release/
+          sed "s|context: \.\.|context: .|; /dockerfile: deploy\/Dockerfile/d" deploy/docker-compose.yml > release/docker-compose.yml
+          cp deploy/.env.example release/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -73,15 +72,12 @@ jobs:
           path: release/
           if-no-files-found: error
 
-      # Tags publish a release; README links use releases/latest/download/pterorelay-discord.zip.
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Betas are published as normal releases: releases/latest/download/... (the README's
-          # download link) skips pre-releases. The version and the README say it is a beta.
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
           else
