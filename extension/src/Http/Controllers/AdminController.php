@@ -29,7 +29,6 @@ final class AdminController
 
         return new JsonResponse([
             'servers' => $servers,
-            'extension_version' => self::extensionVersion(),
             'invite_permissions' => self::INVITE_PERMISSIONS,
             'relayed_servers' => DB::table('ext_pterorelay_server_guild')->where('enabled', true)->where('chat_enabled', true)->count(),
             'linked_servers' => DB::table('ext_pterorelay_server_guild')->where('enabled', true)->count(),
