@@ -90,7 +90,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     },
     "sl": {
         "settings.title": "Nastavitve PteroRelay",
-        "settings.description": "Discord vloge, kanale in dovoljenja upravljaš v Pterodactyl panelu.",
+        "settings.description": "Poveži strežnike Discord in nastavi njihove kanale v Pterodactyl panelu. Dostop članov urejaš z dovoljenji kanalov v Discordu.",
         "settings.open": "Odpri nastavitve",
         "settings.unavailable": "Povezava do nastavitev panela ni nastavljena.",
         "notification.state_changed": "🖥️ **{server}** je spremenil stanje: `{old}` → `{new}`.",
