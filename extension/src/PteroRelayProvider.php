@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace PteroRelay;
 
 use Pterodactyl\Extensions\ExtensionProvider;
-use Pterodactyl\Services\Extensions\ExtensionSettingDefinition;
-use Pterodactyl\Services\Extensions\ExtensionSettingsDefinition;
 
 final class PteroRelayProvider extends ExtensionProvider
 {
@@ -23,9 +21,6 @@ final class PteroRelayProvider extends ExtensionProvider
 
     public function boot(): void
     {
-        // Panels changed how other code reads extension settings (ExtensionManager, later the
-        // Extensions facade); the provider's own settings() exists in every version.
-        $this->app->instance(self::SETTINGS, $this->settings());
         $this->excludeAgentRoutesFromCsrf();
         $this->registerApiRoutes();
         $this->registerRootRoutes($this->extensionPath('routes', 'agent.php'), 'pterorelay-agent');
