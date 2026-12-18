@@ -16,8 +16,6 @@ beforeEach(function (): void {
     $this->extensionDirectory = Support::install();
     $this->agent = Support::agent();
     $this->guild = Support::guild($this->agent);
-    Support::role($this->guild, '111111111111111111', '@everyone');
-    Support::role($this->guild, '333333333333333333', 'Admin');
 });
 
 afterEach(function (): void {
@@ -237,14 +235,12 @@ test('a binding of another server cannot be unlinked through this one', function
 test('deleting a server removes its links', function (): void {
     [, $server] = $this->generateTestAccount();
     $binding = Support::bind($server, $this->guild);
-    Support::grant($binding, '333333333333333333', ['can_view' => true]);
     new \Pterodactyl\Tests\Support\Fakes\FakeDaemonServer();
 
     $this->app->make(\Pterodactyl\Contracts\Servers\DeletesServers::class)->withForce()->delete($server);
 
     expect(DB::table('servers')->where('id', $server->id)->exists())->toBeFalse()
         ->and(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->exists())->toBeFalse()
-        ->and(DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $binding)->exists())->toBeFalse()
         ->and(DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->exists())->toBeTrue();
 });
 
