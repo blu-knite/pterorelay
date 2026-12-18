@@ -4,11 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 
 import bot
-from adapters.engine import parse_status
-from adapters.registry import resolve
-from adapters.console import PlayerTracker
-from i18n import translate
-from scripts.build_preset_index import _check_status
+from adapters.engine import dialect_for, parse_status
+from adapters.registry import get_preset, resolve
 from test_chat_relay import binding
 
 MC_PREFIX = "[12:00:00] [Server thread/INFO]: "
@@ -35,19 +32,21 @@ class ParseTests(unittest.TestCase):
     def test_generic_preset_has_no_status_query(self):
         self.assertIsNone(parse_status(resolve("generic"), [MC_LIST]))
 
-    def test_built_in_status_blocks_pass_validation(self):
+    def test_built_in_status_queries_are_usable(self):
         for game in ("minecraft-java", "minecraft-bedrock", "source"):
             with self.subTest(game):
-                self.assertEqual(_check_status(resolve(game) and __import__("json").loads(
-                    open(f"agent/adapters/presets/{game}.json", encoding="utf-8").read())["in"]["status"]), [])
+                self.assertIsNotNone(resolve(game).status_query)
 
-    def test_validator_rejects_a_pattern_without_a_count(self):
-        errors = _check_status({"command": "list", "pattern": "re:^There are (\\d+)", "timeout": 3})
-        self.assertTrue(any("count" in error for error in errors), errors)
-
-    def test_validator_rejects_long_or_multiline_commands_and_bad_timeouts(self):
-        self.assertTrue(_check_status({"command": "a\nb", "pattern": "re:(?P<count>\\d+)"}))
-        self.assertTrue(_check_status({"command": "list", "pattern": "re:(?P<count>\\d+)", "timeout": 60}))
+    def test_invalid_status_query_is_disabled_safely(self):
+        invalid = [
+            {"command": "list", "pattern": "re:^There are (\\d+)", "timeout": 3},
+            {"command": "a\nb", "pattern": "re:(?P<count>\\d+)"},
+            {"command": "list", "pattern": "re:(?P<count>\\d+)", "timeout": 60},
+        ]
+        for config in invalid:
+            with self.subTest(config=config):
+                dialect = dialect_for(get_preset("generic"), {"in": {"status": config}})
+                self.assertIsNone(dialect.status_query)
 
 
 class ReplyLinesTests(unittest.TestCase):
