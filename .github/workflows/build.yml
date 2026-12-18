@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'refactor/**']
     tags: ["v*"]
   pull_request:
 
@@ -49,6 +49,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run typecheck
+          npm test
           npm run build
 
       - name: Lint PHP
