@@ -8,8 +8,8 @@ from adapters.engine import GameEvent
 from adapters.registry import resolve
 from chat_relay import event_color, webhook_username
 
-def fake_message(content="hello", channel_id=555, guild_id=777, roles=()):
-    author = SimpleNamespace(id=42, bot=False, display_name="Ana", roles=list(roles))
+def fake_message(content="hello", channel_id=555, guild_id=777):
+    author = SimpleNamespace(id=42, bot=False, display_name="Ana")
     return SimpleNamespace(
         author=author, webhook_id=None, guild=SimpleNamespace(id=guild_id), channel=SimpleNamespace(id=channel_id),
         clean_content=content, attachments=[], stickers=[], add_reaction=AsyncMock(),
