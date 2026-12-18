@@ -182,10 +182,8 @@ test('chat is refused when chat is off, the server is unlinked or belongs to ano
     expect($this->sent)->toBe([]);
 })->with(['chat off', 'unlinked', 'other agent']);
 
-test('chat is not gated by Discord role configuration', function (): void {
+test('chat relay does not depend on Discord role data', function (): void {
     $binding = Support::bind($this->server, $this->guild);
-    Support::role($this->guild, '555555555555555555');
-    Support::grant($binding, '555555555555555555', ['can_chat' => true]);
 
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody())->assertNoContent();
 });
@@ -248,7 +246,6 @@ test('the heartbeat marks guilds the bot no longer reports as left and clears it
 
 test('a guild the bot left over 30 days ago is deleted with its links', function (): void {
     $binding = Support::bind($this->server, $this->guild);
-    Support::grant($binding, '333333333333333333', ['can_view' => true]);
     $recent = Support::guild($this->agent, '222222222222222222');
     DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['left_at' => now()->subDays(31)]);
     DB::table('ext_pterorelay_guilds')->where('id', $recent)->update(['left_at' => now()->subDays(29)]);
