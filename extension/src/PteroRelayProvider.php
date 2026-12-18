@@ -15,12 +15,6 @@ final class PteroRelayProvider extends ExtensionProvider
         $this->registerRootRoutes($this->extensionPath('routes', 'agent.php'), 'pterorelay-agent');
         $this->loadExtensionMigrations();
         $this->loadExtensionTranslations();
-        // Shown by the panel under Admin → Extensions → PteroRelay Discord → Settings.
-        $this->registerSettings(new ExtensionSettingsDefinition($this->settings(), [
-            ExtensionSettingDefinition::make('repository', 'repository', 'Skwarc/pterorelay', ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/'])
-                ->label('GitHub repository')
-                ->help('owner/name of the PteroRelay repository on GitHub. Used to check for new releases and to load the community preset library.'),
-        ]));
         $this->registerPermissions('Manage PteroRelay Discord integration.', [
             'view' => 'View Discord integration status.',
             'power' => 'Control server power from Discord.',
