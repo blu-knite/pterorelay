@@ -50,7 +50,7 @@ const EVENT_DEFAULTS: Record<EventKey, string> = {
 /** Display order of the feature toggles; only features the game supports are shown. */
 const FEATURE_ORDER = ['chat_out', 'colors_out', 'chat_in', 'join_leave', 'death', 'advancements', 'server_messages', 'server_status'];
 const CAPABILITY_LABELS: Record<string, string> = {
-    chat_out: 'Discord → game', chat_in: 'Game → Discord', join_leave: 'Join / leave', death: 'Deaths', colors_out: 'Role colours in-game',
+    chat_out: 'Discord → game', chat_in: 'Game → Discord', join_leave: 'Join / leave', death: 'Deaths', colors_out: 'Game chat colours',
     server_messages: 'Server messages', advancements: 'Advancements', server_status: 'Server start / stop',
 };
 const fieldClass = 'prelay:min-h-10 prelay:w-full prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-foreground';
@@ -537,7 +537,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             {showAdvanced && <div className="prelay:grid prelay:gap-3">
                 {!canConsole && <p className="prelay:text-sm prelay:text-warning">⚠ The broadcast command settings run on the server console, so changing them requires the console permission on this server.</p>}
                 <fieldset disabled={!canConsole} className="prelay:grid prelay:gap-3 prelay:disabled:opacity-60">
-                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Broadcast command (variables: {'{line} {json} {author} {message} {role} {prefix} {label}'}; empty disables Discord → game)
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Broadcast command (variables: {'{line} {json} {author} {message} {label}'}; empty disables Discord → game)
                     <input className={monoClass} value={form.template} onChange={(event) => setForm({ ...form, template: event.target.value })} />
                 </label>
                 <div className="prelay:grid prelay:gap-3 prelay:md:grid-cols-5">
