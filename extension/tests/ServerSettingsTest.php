@@ -72,49 +72,14 @@ test('subusers without the configure permission cannot link or change anything',
     $binding = Support::bind($server, $this->guild);
 
     $this->actingAs($user)->postJson(settingsUrl($server), ['code' => 'ABCDE23456'])->assertForbidden();
-    $this->actingAs($user)->putJson(settingsUrl($server, "/{$binding}/roles"), roles())->assertForbidden();
+    $this->actingAs($user)->putJson(settingsUrl($server, "/{$binding}/integration"), integration())->assertForbidden();
 });
 
-test('users cannot see or link servers that are not theirs', function (): void {
-    [$owner] = $this->generateTestAccount();
-    [, $other] = $this->generateTestAccount();
-    linkCode($this->guild);
-
-    $this->actingAs($owner)->postJson(settingsUrl($other), ['code' => 'ABCDE23456'])->assertNotFound();
-    $this->actingAs($owner)->getJson(settingsUrl($other))->assertNotFound();
-});
-
-test('a binding of another server cannot be edited through this one', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    [, $other] = $this->generateTestAccount();
-    $binding = Support::bind($other, $this->guild);
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/roles"), roles())->assertNotFound();
-});
-
-test('Console and Power are never given to @everyone', function (): void {
+test('the removed Discord role-permission endpoint is unavailable', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     $binding = Support::bind($server, $this->guild);
 
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/roles"), roles(['role_id' => '111111111111111111', 'console' => true]))
-        ->assertUnprocessable();
-});
-
-test('roles from another Discord server are refused', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild);
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/roles"), roles(['role_id' => '777777777777777777']))
-        ->assertUnprocessable();
-});
-
-test('a subuser can only give Discord roles the console access they have themselves', function (): void {
-    [$user, $server] = $this->generateTestAccount(['ext.pterorelay-discord.configure', 'websocket.connect']);
-    $binding = Support::bind($server, $this->guild);
-
-    $this->actingAs($user)->putJson(settingsUrl($server, "/{$binding}/roles"), roles())->assertSuccessful();
-    $this->actingAs($user)->putJson(settingsUrl($server, "/{$binding}/roles"), roles(['console' => true]))->assertForbidden();
-    $this->actingAs($user)->putJson(settingsUrl($server, "/{$binding}/roles"), roles(['power' => true]))->assertForbidden();
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/roles"), ['roles' => []])->assertNotFound();
 });
 
 test('the owner sees only the Discord servers linked to their server', function (): void {
@@ -155,10 +120,32 @@ function channel(int $guildId, string $discordId, string $name = 'channel'): voi
 function integration(array $overrides = []): array
 {
     return [
-        'game_adapter' => 'minecraft-java', 'chat_enabled' => true, 'chat_channel_id' => null,
+        'game_adapter' => 'minecraft-java', 'chat_enabled' => true, 'chat_channel_id' => null, 'command_channel_id' => null,
         'event_colors' => null, 'disabled_features' => [], 'adapter_config' => null, ...$overrides,
     ];
 }
+
+test('the owner configures a command channel for this server binding', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild);
+    channel($this->guild, '444444444444444444', 'commands');
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"),
+        integration(['command_channel_id' => '444444444444444444']))->assertNoContent();
+
+    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('command_channel_id'))
+        ->toBe('444444444444444444');
+});
+
+test('a command channel from another Discord server is refused', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild);
+    $otherGuild = Support::guild(Support::agent(), '999999999999999999');
+    channel($otherGuild, '777777777777777777', 'elsewhere');
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"),
+        integration(['command_channel_id' => '777777777777777777']))->assertUnprocessable();
+});
 
 test('the owner picks the notification channel of their server', function (): void {
     [$owner, $server] = $this->generateTestAccount();

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import bot
 
-ACTOR = bot.DiscordActor("10", "20", ("30",))
+ACTOR = bot.DiscordActor("10", "20", "30")
 
 
 class ConfigTests(unittest.TestCase):
@@ -81,20 +81,18 @@ class HelperTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 bot.server_uuid("deadbeef")
 
-    def test_servers_are_only_visible_in_their_discord_to_view_roles(self):
-        bindings = {"4cb49f72": [{"discord_guild_id": "10", "roles": [
-            {"discord_role_id": "30", "can_view": True}, {"discord_role_id": "31", "can_view": False},
-        ]}]}
+    def test_server_commands_are_restricted_to_the_exact_configured_channel(self):
+        bindings = {"4cb49f72": [{"discord_guild_id": "10", "command_channel_id": "30"}]}
 
-        def member(guild_id, *role_ids):
-            return SimpleNamespace(guild_id=guild_id, user=SimpleNamespace(roles=[SimpleNamespace(id=int(r)) for r in role_ids]))
+        def interaction(guild_id, channel_id):
+            return SimpleNamespace(guild_id=guild_id, channel_id=channel_id)
 
         with patch.object(bot, "AGENT_BINDINGS", bindings):
-            self.assertTrue(bot.has_server_access(member(10, "30"), "4cb49f72"))
-            self.assertFalse(bot.has_server_access(member(10, "31"), "4cb49f72"))
-            # Another customer's Discord server with the same role ID sees nothing.
-            self.assertFalse(bot.has_server_access(member(11, "30"), "4cb49f72"))
-            self.assertFalse(bot.has_server_access(member(10, "30"), "deadbeef"))
+            self.assertTrue(bot.has_server_access(interaction(10, 30), "4cb49f72"))
+            self.assertFalse(bot.has_server_access(interaction(10, 31), "4cb49f72"))
+            self.assertFalse(bot.has_server_access(interaction(11, 30), "4cb49f72"))
+            self.assertFalse(bot.has_server_access(interaction(10, 30), "deadbeef"))
+            self.assertFalse(bot.has_server_access(interaction(10, None), "4cb49f72"))
 
 
 class AsyncHelperTests(unittest.IsolatedAsyncioTestCase):
@@ -206,25 +204,25 @@ class StatusOverviewTests(unittest.TestCase):
 
 class InfoTests(unittest.TestCase):
     BINDINGS = {
-        "aaaa1111": [{"discord_guild_id": "1", "chat_channel_id": "100", "chat_enabled": True, "address": "mc.example.com:25565"}],
-        "bbbb2222": [{"discord_guild_id": "1", "chat_channel_id": "200", "chat_enabled": True, "address": None}],
-        "cccc3333": [{"discord_guild_id": "2", "chat_channel_id": "300", "chat_enabled": True}],
+        "aaaa1111": [{"discord_guild_id": "1", "command_channel_id": "100", "chat_channel_id": "100", "chat_enabled": True, "address": "mc.example.com:25565"}],
+        "bbbb2222": [{"discord_guild_id": "1", "command_channel_id": "200", "chat_channel_id": "200", "chat_enabled": True, "address": None}],
+        "cccc3333": [{"discord_guild_id": "2", "command_channel_id": "300", "chat_channel_id": "300", "chat_enabled": True}],
         # Relay off: its channel is just the Discord server's default and gives nobody access.
-        "dddd4444": [{"discord_guild_id": "1", "chat_channel_id": "400", "chat_enabled": False}],
+        "dddd4444": [{"discord_guild_id": "1", "command_channel_id": None, "chat_channel_id": "400", "chat_enabled": False}],
     }
 
     def resolve(self, guild_id, channel_id, visible):
         with patch.object(bot, "AGENT_BINDINGS", self.BINDINGS):
             return bot.info_server_for(guild_id, channel_id, visible)
 
-    def test_chat_channel_wins(self):
+    def test_command_channel_wins(self):
         self.assertEqual(self.resolve(1, 200, ["aaaa1111"]), "bbbb2222")
         self.assertEqual(self.resolve(1, 100, ["aaaa1111", "bbbb2222"]), "aaaa1111")
 
-    def test_channel_of_a_server_with_relay_off_does_not_count(self):
+    def test_unconfigured_command_channel_does_not_count(self):
         self.assertIsNone(self.resolve(1, 400, ["aaaa1111", "bbbb2222"]))
 
-    def test_chat_channel_of_another_discord_server_is_ignored(self):
+    def test_command_channel_of_another_discord_server_is_ignored(self):
         self.assertIsNone(self.resolve(1, 300, ["aaaa1111", "bbbb2222"]))
 
     def test_single_visible_server(self):

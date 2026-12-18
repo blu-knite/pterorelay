@@ -89,11 +89,10 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
         components = json.loads(commands[0][len("tellraw @a "):])
         self.assertEqual(components[-1]["text"], ": hi there")
 
-    async def test_other_channel_disabled_chat_and_missing_role_are_ignored(self):
+    async def test_other_channel_and_disabled_chat_are_ignored(self):
         for bindings in (
             [binding(chat_channel_id="999")],
             [binding(chat_enabled=False)],
-            [binding(roles=[{"discord_role_id": "1", "can_chat": True}])],
         ):
             with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": bindings}):
                 await bot.on_message(fake_message())
@@ -107,7 +106,9 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding(disabled_features=["colors_out"])]}):
             await bot.on_message(fake_message(roles=[red]))
         components = json.loads(self.client.chat.await_args.args[2][0][len("tellraw @a "):])
-        self.assertEqual(components[2], {"text": "[Admin] ", "color": "white"})
+        rendered = json.dumps(components)
+        self.assertNotIn("Admin", rendered)
+        self.assertIn("Ana", rendered)
 
     async def test_bot_and_webhook_messages_are_ignored(self):
         message = fake_message()

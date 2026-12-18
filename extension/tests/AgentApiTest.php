@@ -49,7 +49,7 @@ function chatBody(array $overrides = []): array
 {
     return [
         'guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222',
-        'role_ids' => ['333333333333333333'], 'commands' => ['tellraw @a {"text":"hi"}'], ...$overrides,
+        'commands' => ['tellraw @a {"text":"hi"}'], ...$overrides,
     ];
 }
 
@@ -94,18 +94,16 @@ test('a replayed nonce is refused', function (): void {
     $this->get('/pterorelay-agent/config', $headers)->assertStatus(409);
 });
 
-test('the heartbeat syncs guilds, roles and channels and skips guilds of other agents', function (): void {
+test('the heartbeat syncs guilds and channels and skips guilds of other agents', function (): void {
     $other = Support::agent();
     Support::guild($other, '999999999999999999');
 
     agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', ['guilds' => [
-        ['id' => '111111111111111111', 'name' => 'Renamed', 'roles' => [['id' => '333333333333333333', 'name' => 'Admin', 'position' => 1, 'managed' => false]],
-            'channels' => [['id' => '444444444444444444', 'name' => 'chat', 'position' => 0, 'can_send' => true, 'can_webhook' => true]]],
+        ['id' => '111111111111111111', 'name' => 'Renamed', 'channels' => [['id' => '444444444444444444', 'name' => 'chat', 'position' => 0, 'can_send' => true, 'can_webhook' => true]]],
         ['id' => '999999999999999999', 'name' => 'Stolen'],
     ]])->assertSuccessful();
 
     expect(DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->value('name'))->toBe('Renamed')
-        ->and(DB::table('ext_pterorelay_discord_roles')->where('guild_id', $this->guild)->count())->toBe(1)
         ->and(DB::table('ext_pterorelay_discord_channels')->where('guild_id', $this->guild)->count())->toBe(1)
         ->and(DB::table('ext_pterorelay_guilds')->where('discord_id', '999999999999999999')->value('agent_id'))->toBe($other->id);
 });
@@ -199,45 +197,32 @@ test('chat is refused when chat is off, the server is unlinked or belongs to ano
     expect($this->sent)->toBe([]);
 })->with(['chat off', 'unlinked', 'other agent']);
 
-test('chat needs a chat role once one is configured', function (): void {
+test('chat is not gated by Discord role configuration', function (): void {
     $binding = Support::bind($this->server, $this->guild);
     Support::role($this->guild, '555555555555555555');
     Support::grant($binding, '555555555555555555', ['can_chat' => true]);
 
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody())->assertForbidden();
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody(['role_ids' => ['555555555555555555']]))->assertNoContent();
+    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody())->assertNoContent();
 });
 
-test('chat for @everyone lets members without other roles chat', function (): void {
-    $binding = Support::bind($this->server, $this->guild);
-    // @everyone's role ID is the guild ID; the agent always sends it.
-    Support::grant($binding, '111111111111111111', ['can_chat' => true]);
-
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody(['role_ids' => ['111111111111111111']]))->assertNoContent();
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody(['role_ids' => []]))->assertForbidden();
-});
-
-test('console commands need a role with Console', function (): void {
-    $binding = Support::bind($this->server, $this->guild);
-    Support::role($this->guild, '333333333333333333');
-    Support::grant($binding, '333333333333333333', ['can_view' => true]);
-    $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222', 'role_ids' => ['333333333333333333'], 'command' => 'list'];
+test('console commands require the exact configured command channel', function (): void {
+    Support::bind($this->server, $this->guild, ['command_channel_id' => '444444444444444444']);
+    $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222',
+        'channel_id' => '999999999999999999', 'command' => 'list'];
 
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", $body)->assertForbidden();
-
-    DB::table('ext_pterorelay_role_permissions')->update(['can_console' => true]);
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", $body)->assertSuccessful();
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", [...$body, 'command' => "list\nop x"])->assertUnprocessable();
+    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands",
+        [...$body, 'channel_id' => '444444444444444444'])->assertSuccessful();
+    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands",
+        [...$body, 'channel_id' => '444444444444444444', 'command' => "list\nop x"])->assertUnprocessable();
 
     expect($this->sent)->toBe(['list']);
 });
 
 test('the agent can never command its own server', function (): void {
-    $binding = Support::bind($this->server, $this->guild);
-    Support::role($this->guild, '333333333333333333');
-    Support::grant($binding, '333333333333333333', ['can_console' => true]);
+    Support::bind($this->server, $this->guild, ['command_channel_id' => '444444444444444444']);
     $this->agent->forceFill(['server_uuid' => $this->server->uuid])->save();
-    $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222', 'role_ids' => ['333333333333333333'], 'command' => 'list'];
+    $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222', 'channel_id' => '444444444444444444', 'command' => 'list'];
 
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", $body)->assertForbidden();
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody())->assertForbidden();
