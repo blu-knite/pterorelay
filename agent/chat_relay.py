@@ -1,4 +1,4 @@
-"""Discord side of the game chat relay: identities, permissions and webhooks."""
+"""Discord side of the game chat relay: message formatting and webhooks."""
 
 from __future__ import annotations
 
