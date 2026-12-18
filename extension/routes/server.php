@@ -126,10 +126,6 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'notification_channel_id' => ['sometimes', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
         // Host name, IPv4 or [IPv6], with an optional port: what players type to connect.
         'mods_url' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
-        'modpack_version' => ['sometimes', 'nullable', 'string', 'max:100', 'not_regex:/[\x00-\x1f\x7f`]/'],
-        'show_version' => ['sometimes', 'boolean'],
-        'announce_updates' => ['sometimes', 'boolean'],
-        'update_role_id' => ['sometimes', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
         'address' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?)(:\d{1,5})?$/'],
         'event_colors' => ['present', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
