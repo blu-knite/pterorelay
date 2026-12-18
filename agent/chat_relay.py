@@ -33,6 +33,12 @@ def webhook_username(player: str, rank: str | None = None) -> str:
     return name or "Player"
 
 
+def parse_hex(value: object) -> int | None:
+    if isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+        return int(value[1:], 16)
+    return None
+
+
 def event_color(kind: str, colors: dict | None) -> int:
     key = "server" if kind in ("server_ready", "server_stop") else kind
     return parse_hex((colors or {}).get(key)) or DEFAULT_EVENT_COLORS.get(key, DEFAULT_EVENT_COLORS["server"])
