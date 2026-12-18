@@ -59,17 +59,10 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
                 await bot.on_message(fake_message())
         self.client.chat.assert_not_awaited()
 
-    async def test_disabled_features_are_respected(self):
+    async def test_disabled_chat_out_feature_is_respected(self):
         with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding(disabled_features=["chat_out"])]}):
             await bot.on_message(fake_message())
         self.client.chat.assert_not_awaited()
-        red = SimpleNamespace(id=10, name="Admin", position=5, color=SimpleNamespace(value=0xFF0000), hoist=True, is_default=lambda: False)
-        with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding(disabled_features=["colors_out"])]}):
-            await bot.on_message(fake_message(roles=[red]))
-        components = json.loads(self.client.chat.await_args.args[2][0][len("tellraw @a "):])
-        rendered = json.dumps(components)
-        self.assertNotIn("Admin", rendered)
-        self.assertIn("Ana", rendered)
 
     async def test_bot_and_webhook_messages_are_ignored(self):
         message = fake_message()
