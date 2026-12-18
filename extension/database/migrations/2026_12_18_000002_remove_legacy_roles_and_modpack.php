@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-use Illuminate\\Database\\Migrations\\Migration;
-use Illuminate\\Database\\Schema\\Blueprint;
-use Illuminate\\Support\\Facades\\Schema;
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Remove the legacy Discord role authorization/cache and modpack announcement schema.
@@ -20,6 +20,7 @@ return new class extends Migration {
             ['modpack_version', 'show_version', 'announce_updates', 'update_role_id'],
             static fn (string $column): bool => Schema::hasColumn($table, $column),
         ));
+
         if ($obsolete !== []) {
             Schema::table($table, static function (Blueprint $blueprint) use ($obsolete): void {
                 $blueprint->dropColumn($obsolete);
@@ -41,6 +42,7 @@ return new class extends Migration {
     {
         if (Schema::hasTable('ext_pterorelay_server_guild')) {
             $columns = [];
+
             if (! Schema::hasColumn('ext_pterorelay_server_guild', 'modpack_version')) {
                 $columns[] = 'modpack_version';
             }
@@ -57,12 +59,20 @@ return new class extends Migration {
             if ($columns !== []) {
                 Schema::table('ext_pterorelay_server_guild', static function (Blueprint $table) use ($columns): void {
                     foreach ($columns as $column) {
-                        match ($column) {
-                            'modpack_version' => $table->string($column, 100)->nullable(),
-                            'show_version' => $table->boolean($column)->default(true),
-                            'announce_updates' => $table->boolean($column)->default(false),
-                            'update_role_id' => $table->string($column, 20)->nullable(),
-                        };
+                        switch ($column) {
+                            case 'modpack_version':
+                                $table->string($column, 100)->nullable();
+                                break;
+                            case 'show_version':
+                                $table->boolean($column)->default(true);
+                                break;
+                            case 'announce_updates':
+                                $table->boolean($column)->default(false);
+                                break;
+                            case 'update_role_id':
+                                $table->string($column, 20)->nullable();
+                                break;
+                        }
                     }
                 });
             }
