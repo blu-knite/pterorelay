@@ -26,11 +26,6 @@ type Binding = {
     /** Where players connect (host or host:port), shown by /info in Discord. */
     address?: string | null;
     mods_url?: string | null;
-    modpack_version?: string | null;
-    /** /info shows the modpack version (default on). */
-    show_version?: boolean;
-    /** Changing the modpack version is posted in the chat channel. */
-    announce_updates?: boolean;
     /** The Discord server's id, which is also its @everyone role id. */
     discord_id?: string;
     /** Chat channels other relaying servers of this Discord server use; ids only. */
@@ -44,7 +39,6 @@ type Binding = {
     /** Set while the bot is no longer in this Discord server. */
     guild_left_at?: string | null;
 };
-type LibraryEntry = { id: string; name: string; game: string; description: string; author: string; status: PresetStatus };
 type Guild = { id: number; name: string };
 /** Invite link of a deployed bot, for adding it to the customer's own Discord before /link. */
 type Invite = { name: string; url: string };
@@ -325,9 +319,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [notificationId, setNotificationId] = useState(binding.notification_channel_id ?? '');
     const [address, setAddress] = useState(binding.address ?? '');
     const [modsUrl, setModsUrl] = useState(binding.mods_url ?? '');
-    const [modpackVersion, setModpackVersion] = useState(binding.modpack_version ?? '');
-    const [showVersion, setShowVersion] = useState(binding.show_version ?? true);
-    const [announceUpdates, setAnnounceUpdates] = useState(binding.announce_updates ?? false);
     const [colors, setColors] = useState<Record<EventKey, string>>({ ...EVENT_DEFAULTS, ...(binding.event_colors ?? {}) } as Record<EventKey, string>);
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
     const [showAdvanced, setShowAdvanced] = useState(false);
@@ -336,7 +327,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [suggestPlayer, setSuggestPlayer] = useState('');
     const [suggestMessage, setSuggestMessage] = useState('');
     const [saving, setSaving] = useState(false);
-    const [library, setLibrary] = useState<{ open: boolean; entries: LibraryEntry[] | null; error: string | null }>({ open: false, entries: null, error: null });
     const channels = binding.available_channels;
     const defaultChannel = channels.find((channel) => channel.discord_id === binding.integration_channel_id);
     const chosenChannel = channels.find((channel) => channel.discord_id === (channelId || binding.integration_channel_id));
@@ -393,7 +383,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         try { await navigator.clipboard.writeText(json); } catch { /* the download is enough */ }
         toast.success('Game setup exported (also copied to the clipboard).');
     };
-    /** Load an exported setup (a file or a library preset) into the form; nothing is saved yet. */
+    /** Load an exported setup file into the form; nothing is saved yet. */
     const applySetup = (setup: Partial<ExportedSetup>) => {
         if (setup.format !== 'pterorelay-game' || setup.version !== 1 || typeof setup.game !== 'string') throw new Error('This is not a PteroRelay game setup file.');
         const next = adapters.find((item) => item.id === setup.game);
@@ -415,38 +405,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             toast.error((error as Error).message);
         }
     };
-    const toggleLibrary = async () => {
-        if (library.open) { setLibrary((current) => ({ ...current, open: false })); return; }
-        setLibrary((current) => ({ ...current, open: true }));
-        if (library.entries) return;
-        try {
-            const { data } = await http.get<{ presets: LibraryEntry[] }>(`${base}/library`);
-            setLibrary({ open: true, entries: data.presets, error: null });
-        } catch (error) {
-            // The panel answers 404 when no library repository is configured.
-            const notConfigured = (error as { response?: { status?: number } }).response?.status === 404;
-            setLibrary({ open: true, entries: null, error: notConfigured
-                ? 'The community preset library is not set up on this panel yet. A panel administrator can enable it in the PteroRelay extension settings. Until then, use Import setup with a file.'
-                : `The preset library could not be loaded: ${httpErrorToHuman(error)}` });
-        }
-    };
-    const choosePreset = async (entry: LibraryEntry) => {
-        let setup: Partial<ExportedSetup>;
-        try {
-            setup = (await http.get<Partial<ExportedSetup>>(`${base}/library/${entry.id}`)).data;
-        } catch (error) {
-            toast.error(httpErrorToHuman(error));
-            return;
-        }
-        try {
-            applySetup(setup);
-            setLibrary((current) => ({ ...current, open: false }));
-            toast.success(`“${entry.name}” loaded. Review it and click Save integration.`);
-        } catch (error) {
-            toast.error((error as Error).message);
-        }
-    };
-    const libraryEntries = (library.entries ?? []).filter((entry) => adapters.some((item) => item.id === entry.game));
     const save = async () => {
         if (saving) return;
         const maxLength = Number(form.max_length);
@@ -466,9 +424,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 notification_channel_id: notificationId || null,
                 address: address.trim() || null,
                 mods_url: modsUrl.trim() || null,
-                modpack_version: modpackVersion.trim() || null,
-                show_version: showVersion,
-                announce_updates: announceUpdates,
                 event_colors: Object.keys(changedColors).length ? changedColors : null,
                 disabled_features: disabled,
                 // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
@@ -557,23 +512,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 <input className={fieldClass} type="url" maxLength={500} placeholder="https://www.curseforge.com/minecraft/modpacks/…" value={modsUrl} onChange={(event) => setModsUrl(event.target.value)} />
                 <span className="prelay:text-xs prelay:text-muted-foreground">Optional. Where players download the mods or modpack (https); /info shows a Download button.</span>
             </label>
-            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Modpack version
-                <input className={fieldClass} maxLength={100} placeholder="ATM9 0.3.2" value={modpackVersion} onChange={(event) => setModpackVersion(event.target.value)} />
-                <span className="prelay:text-xs prelay:text-muted-foreground">Optional. Shown by /info so players install the matching version.</span>
-            </label>
-            <div className="prelay:grid prelay:gap-2 prelay:text-sm">
-                <label className="prelay:flex prelay:items-center prelay:gap-2">
-                    <input type="checkbox" checked={showVersion} onChange={(event) => setShowVersion(event.target.checked)} />
-                    Show in /info
-                </label>
-                <label className="prelay:grid prelay:gap-1">
-                    <span className="prelay:flex prelay:items-center prelay:gap-2">
-                        <input type="checkbox" checked={announceUpdates} onChange={(event) => setAnnounceUpdates(event.target.checked)} />
-                        Announce version changes
-                    </span>
-                    <span className="prelay:text-xs prelay:text-muted-foreground">When you change the modpack version, the bot posts it in this server's chat channel.</span>
-                </label>
-            </div>
         </div>
         {adapter && <>
             {adapter.notes && <p className="prelay:text-sm prelay:text-muted-foreground">{adapter.notes}</p>}
@@ -664,7 +602,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             <label className="prelay:cursor-pointer prelay:text-sm prelay:underline">Import setup
                 <input type="file" accept="application/json,.json" className="prelay:hidden" onChange={(event) => void importSetup(event)} />
             </label>
-            <button type="button" className="prelay:text-sm prelay:underline" aria-expanded={library.open} onClick={() => void toggleLibrary()}>Browse presets</button>
         </div>
         {library.open && <div className="prelay:grid prelay:gap-2 prelay:rounded prelay:border prelay:border-border prelay:p-3">
             <p className="prelay:text-sm prelay:font-medium">Community presets</p>
