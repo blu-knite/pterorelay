@@ -603,24 +603,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 <input type="file" accept="application/json,.json" className="prelay:hidden" onChange={(event) => void importSetup(event)} />
             </label>
         </div>
-        {library.open && <div className="prelay:grid prelay:gap-2 prelay:rounded prelay:border prelay:border-border prelay:p-3">
-            <p className="prelay:text-sm prelay:font-medium">Community presets</p>
-            {library.error && <p className="prelay:text-sm prelay:text-muted-foreground">{library.error}</p>}
-            {!library.error && !library.entries && <p className="prelay:text-sm prelay:text-muted-foreground">Loading presets…</p>}
-            {library.entries && libraryEntries.length === 0 && <p className="prelay:text-sm prelay:text-muted-foreground">The library has no presets for the games this agent supports.</p>}
-            {libraryEntries.map((entry) => <div key={entry.id} className="prelay:flex prelay:flex-col prelay:gap-2 prelay:border-t prelay:border-border prelay:pt-2 prelay:first:border-t-0 prelay:first:pt-0 prelay:sm:flex-row prelay:sm:items-start prelay:sm:justify-between">
-                <div className="prelay:grid prelay:gap-1">
-                    <p className="prelay:text-sm">
-                        <span className="prelay:font-medium">{entry.name}</span>
-                        <span className="prelay:text-muted-foreground"> · {adapters.find((item) => item.id === entry.game)?.name ?? entry.game} · </span>
-                        <span className={entry.status === 'verified' ? 'prelay:text-muted-foreground' : 'prelay:text-warning'}>{entry.status}</span>
-                        {entry.author && <span className="prelay:text-muted-foreground"> · by {entry.author}</span>}
-                    </p>
-                    {entry.description && <p className="prelay:text-xs prelay:text-muted-foreground">{entry.description}</p>}
-                </div>
-                <div className="prelay:shrink-0"><Button onClick={() => void choosePreset(entry)}>Use</Button></div>
-            </div>)}
-        </div>}
     </div>;
 }
 
