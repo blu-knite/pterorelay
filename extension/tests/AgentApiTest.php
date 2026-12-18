@@ -183,7 +183,7 @@ test('chat is refused when chat is off, the server is unlinked or belongs to ano
 })->with(['chat off', 'unlinked', 'other agent']);
 
 test('chat relay does not depend on Discord role data', function (): void {
-    $binding = Support::bind($this->server, $this->guild);
+    Support::bind($this->server, $this->guild);
 
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody())->assertNoContent();
 });
