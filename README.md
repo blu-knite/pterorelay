@@ -131,10 +131,8 @@ On every start the agent compares its version with the extension's and, if they
 differ, downloads the matching agent from the panel. To pin a version, set
 **Auto update** to `0` in the agent server's **Startup** tab.
 
-To be told about new releases, set **GitHub repository** (`owner/name`) under
-**Admin → Extensions → PteroRelay Discord → Settings**. **Admin → PteroRelay** then
-shows a banner when a newer release exists. The same setting points the community
-preset library at the repository.
+Agent self-updates are handled by the panel's bundled agent version endpoint; no GitHub
+repository setting or release checker is required.
 
 ## Checking the setup
 
@@ -315,8 +313,8 @@ formatting. The same message from one trigger within three seconds is posted onc
 
 Check patterns before they go live with `python scripts/test_trigger.py --game source 'console line'`
 (add `--pack setup.json` or `--triggers triggers.json` to load yours). Triggers can be shared as a
-trigger pack: a [community setup](#sharing-a-game-setup) with the list under `overrides.in.custom_triggers`,
-checked by CI like any preset. See `presets/counter-strike-round-events.json` for an example.
+trigger pack: a shared JSON game setup with the list under `overrides.in.custom_triggers`,
+validated by the repository's adapter tests. See `presets/counter-strike-round-events.json` for an example.
 
 ## Alternative: run the agent with Docker
 
@@ -426,7 +424,6 @@ a stable `pterorelay-discord.zip` asset. The package contains what the panel's o
 | --- | --- |
 | `agent/` (`bot.py`, `agent_client.py`, `chat_relay.py`, `wings_console.py`, `i18n.py`, `update_agent.py`, `requirements.txt`) | Agent |
 | `agent/adapters/` | Game chat engine and presets (`agent/adapters/presets/*.json`) |
-| `agent/adapters/presets/` | Built-in game adapter definitions |
 | `extension/` | Panel extension: PHP routes and controllers, migrations, React screens |
 | `scripts/` | Release, packaging and agent bundle builders |
 | `tests/` | Agent, adapter and packaging tests |
