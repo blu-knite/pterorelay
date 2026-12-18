@@ -1465,8 +1465,7 @@ async def info_cmd(interaction: discord.Interaction, server: str | None = None):
         exact = await query_server_status(server, discord_actor(interaction))
     mods_url = server_mods_url(server, interaction.guild_id)
     embed = info_embed(name, state, players, known, server_address(server, interaction.guild_id),
-                       get_current_uptime(load_config(), server), locale, mods_url,
-                       server_modpack_version(server, interaction.guild_id), exact=exact)
+                       get_current_uptime(load_config(), server), locale, mods_url, exact=exact)
     view = info_view(mods_url, locale)
     extra = {"view": view} if view is not None else {}
     if deferred:
