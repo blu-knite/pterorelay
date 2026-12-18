@@ -8,17 +8,6 @@ use Pterodactyl\Extensions\ExtensionProvider;
 
 final class PteroRelayProvider extends ExtensionProvider
 {
-    /** Container key of this extension's settings, for code outside the provider. */
-    private const SETTINGS = 'pterorelay.settings';
-
-    /** The GitHub repository (owner/name) for update checks and the preset library, or ''. */
-    public static function repository(): string
-    {
-        $repository = trim((string) (app(self::SETTINGS)->get('repository') ?? ''));
-
-        return preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/', $repository) === 1 ? $repository : '';
-    }
-
     public function boot(): void
     {
         $this->excludeAgentRoutesFromCsrf();
