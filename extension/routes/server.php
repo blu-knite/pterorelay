@@ -287,7 +287,7 @@ Route::post('/settings', function (Request $request, Server $server) use ($isAdm
     return response()->json(['id' => $existing->id, 'created' => false]);
 });
 
-// Unlinks a Discord server from this server; its role permissions go with it (FK cascade).
+// Unlinks a Discord server from this game server.
 Route::delete('/settings/{bindingId}', function (Request $request, Server $server, int $bindingId) {
     abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
     $deleted = DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->where('server_id', $server->id)->delete();
