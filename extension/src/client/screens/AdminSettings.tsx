@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { Button, Input, PageContentBlock, Spinner, http, httpErrorToHuman, toast, useExtensionTranslation } from '@pterodactyl/sdk';
 import AgentDeploy from '../AgentDeploy';
-import { Diagnostics, PhpAdvisory, SetupChecklist, UpdateBanner, type AgentInfo, type OverviewInfo } from '../SetupChecklist';
+import { Diagnostics, type AgentInfo, type OverviewInfo } from '../SetupChecklist';
 
 type Agent = AgentInfo;
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
@@ -52,9 +52,6 @@ export default function AdminSettings() {
     };
     return <PageContentBlock title="PteroRelay Discord">
         <div className="prelay:grid prelay:gap-6">
-            {overview && <PhpAdvisory php={overview.php} />}
-            <UpdateBanner />
-            {overview && <SetupChecklist overview={overview} />}
             {overview && overview.agents.length > 0 && <Diagnostics overview={overview} />}
             <AgentDeploy agents={overview?.agents ?? []} invitePermissions={overview?.invite_permissions ?? 0} onDeployed={load} />
             <section className="prelay:grid prelay:gap-4 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-card prelay:p-6 prelay:text-foreground">
