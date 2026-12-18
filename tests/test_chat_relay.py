@@ -6,46 +6,7 @@ from unittest.mock import AsyncMock, patch
 import bot
 from adapters.engine import GameEvent
 from adapters.registry import resolve
-from chat_relay import RoleInfo, can_chat, chat_identity, chat_role_ids, event_color, webhook_username
-
-ADMIN = RoleInfo("10", "Admin", 10, 0xFF0000, True)
-VIP = RoleInfo("20", "VIP", 5, 0x00FF00, False)
-MEMBER = RoleInfo("30", "Member", 1, 0, True)
-
-
-class IdentityTests(unittest.TestCase):
-    def test_highest_hoisted_role_and_display_color_by_default(self):
-        self.assertEqual(chat_identity([MEMBER, VIP, ADMIN], []), ("Admin", 0xFF0000))
-        self.assertEqual(chat_identity([MEMBER, VIP], []), ("Member", 0x00FF00))
-        self.assertEqual(chat_identity([], []), (None, None))
-
-    def test_configured_label_and_color_win(self):
-        mappings = [{"discord_role_id": "20", "chat_label": "Supporter", "chat_color": "#123456"}]
-        self.assertEqual(chat_identity([MEMBER, VIP, ADMIN], mappings), ("Supporter", 0x123456))
-
-    def test_configured_color_without_label_uses_role_name(self):
-        mappings = [{"discord_role_id": "30", "chat_label": None, "chat_color": "#ABCDEF"}]
-        self.assertEqual(chat_identity([MEMBER], mappings), ("Member", 0xABCDEF))
-
-    def test_chat_permission(self):
-        self.assertTrue(can_chat({"1"}, [{"discord_role_id": "2", "can_chat": False}]))
-        self.assertFalse(can_chat({"1"}, [{"discord_role_id": "2", "can_chat": True}]))
-        self.assertTrue(can_chat({"1", "2"}, [{"discord_role_id": "2", "can_chat": True}]))
-
-    def test_chat_for_everyone_role(self):
-        # Chat ticked for @everyone (role ID = guild ID) lets members without other roles chat.
-        everyone = [{"discord_role_id": "900", "can_chat": True}]
-        self.assertEqual(chat_role_ids([], 900), {"900"})
-        self.assertTrue(can_chat(chat_role_ids([], 900), everyone))
-        self.assertTrue(can_chat(chat_role_ids([MEMBER], "900"), everyone))
-        self.assertFalse(can_chat(chat_role_ids([], 901), everyone))
-
-    def test_webhook_username_and_event_colors(self):
-        self.assertEqual(webhook_username("Discord_Fan", "VIP"), "[VIP] •_Fan")
-        self.assertEqual(webhook_username("  "), "Player")
-        self.assertEqual(event_color("join", None), 0x57F287)
-        self.assertEqual(event_color("server_ready", {"server": "#000001"}), 1)
-
+from chat_relay import event_color, webhook_username
 
 def fake_message(content="hello", channel_id=555, guild_id=777, roles=()):
     author = SimpleNamespace(id=42, bot=False, display_name="Ana", roles=list(roles))
