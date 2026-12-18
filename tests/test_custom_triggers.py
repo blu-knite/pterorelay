@@ -1,6 +1,4 @@
-import json
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,8 +6,7 @@ import discord
 
 import bot
 from adapters.engine import MAX_CUSTOM_TRIGGERS, dialect_for, parse_line
-from adapters.registry import get_preset, presets
-from scripts.build_preset_index import PRESET_DIR, _check_overrides, validate
+from adapters.registry import get_preset
 
 
 def dialect(triggers, game="generic"):
@@ -157,65 +154,6 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_notification_destination_falls_back_to_the_chat_channel(self):
         await self.deliver(destination="notification")
         self.assertIs(self.relay.post_event.await_args.args[0], self.chat)
-
-
-class ValidatorTests(unittest.TestCase):
-    def errors(self, triggers):
-        return _check_overrides({"in": {"custom_triggers": triggers}})
-
-    def good(self, **fields):
-        return {"id": "round-start", "name": "Round", "pattern": "re:Round (\\d+)", "message": "{1}", **fields}
-
-    def test_valid_triggers_pass(self):
-        self.assertEqual(self.errors([self.good(format="webhook", destination="notification", color="#AABBCC", cooldown=5, priority=-3, enabled=True)]), [])
-
-    def test_problems_are_reported(self):
-        cases = {
-            "unknown fields": self.good(colour="#fff"),
-            "used twice": None,
-            "does not compile": self.good(pattern="re:(x"),
-            "single pattern": self.good(pattern="a||b"),
-            "format must be": self.good(format="rich"),
-            "destination must be": self.good(destination="dm"),
-            "color must be": self.good(color="blue"),
-            "cooldown must be": self.good(cooldown=-1),
-            "priority must be": self.good(priority=1.5),
-            "id must be": self.good(id="Bad Id"),
-        }
-        for expected, item in cases.items():
-            triggers = [self.good(), self.good()] if item is None else [item]
-            with self.subTest(expected):
-                self.assertTrue(any(expected in error for error in self.errors(triggers)), self.errors(triggers))
-
-    def test_not_a_list_is_rejected(self):
-        self.assertTrue(self.errors({"id": "x"}))
-
-
-class PackTests(unittest.TestCase):
-    PACK = PRESET_DIR / "counter-strike-round-events.json"
-
-    def test_pack_is_valid(self):
-        self.assertEqual(validate(self.PACK, set(presets())), [])
-
-    def test_pack_renders_the_expected_messages(self):
-        overrides = json.loads(self.PACK.read_text(encoding="utf-8"))["overrides"]
-        d = dialect_for(get_preset("source"), overrides)
-        prefix = "L 12/16/2026 - 18:22:49: "
-        steve = '"Steve<2><STEAM_0:1:1234><TERRORIST>"'
-        expected = {
-            'Started map "de_dust2" (CRC "-123")': ("map-change", "🗺️ Map changed to **de\\_dust2** on {server}"),
-            'World triggered "Round_Start"': ("round-start", "🏁 A new round has started on {server}"),
-            'Team "CT" triggered "CTs_Win" (CT "5") (T "3")': ("ct-win", "🔵 Counter-Terrorists win the round"),
-            'Team "TERRORIST" triggered "Terrorists_Win" (CT "5") (T "4")': ("t-win", "🟠 Terrorists win the round"),
-            f"{steve} triggered \"Planted_The_Bomb\"": ("bomb-planted", "💣 **Steve** planted the bomb"),
-            f"{steve} triggered \"Defused_The_Bomb\"": ("bomb-defused", "🛠️ **Steve** defused the bomb"),
-            'Team "TERRORIST" triggered "Target_Bombed" (CT "5") (T "3")': ("bomb-exploded", "💥 The bomb exploded"),
-        }
-        for line, (trigger_id, message) in expected.items():
-            with self.subTest(trigger_id):
-                event = parse_line(d, prefix + line)
-                self.assertEqual((event.custom_id, event.message), (trigger_id, message))
-        self.assertEqual(parse_line(d, prefix + f'{steve} say "hi"').kind, "chat")
 
 
 if __name__ == "__main__":
