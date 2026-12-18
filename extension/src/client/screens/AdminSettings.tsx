@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { Button, Input, PageContentBlock, Spinner, http, httpErrorToHuman, toast, useExtensionTranslation } from '@pterodactyl/sdk';
 import AgentDeploy from '../AgentDeploy';
-import { Diagnostics, type AgentInfo, type OverviewInfo } from '../SetupChecklist';
+import { Diagnostics, type AgentInfo, type OverviewInfo } from '../Diagnostics';
 
 type Agent = AgentInfo;
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
