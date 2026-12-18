@@ -423,7 +423,8 @@ a stable `pterorelay-discord.zip` asset. The package contains what the panel's o
 | Path | Contents |
 | --- | --- |
 | `agent/` (`bot.py`, `agent_client.py`, `chat_relay.py`, `wings_console.py`, `i18n.py`, `update_agent.py`, `requirements.txt`) | Agent |
-| `agent/adapters/` | Game chat engine and presets (`agent/adapters/presets/*.json`) |
+| `agent/adapters/` | Game chat engine and built-in presets (`agent/adapters/presets/*.json`) |
+| `presets/*.json` | Optional example setup files for manual JSON import/export |
 | `extension/` | Panel extension: PHP routes and controllers, migrations, React screens |
 | `scripts/` | Release, packaging and agent bundle builders |
 | `tests/` | Agent, adapter and packaging tests |
