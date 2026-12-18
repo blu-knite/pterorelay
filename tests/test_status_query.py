@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 
 import bot
-from adapters.engine import dialect_for, parse_status
+from adapters.engine import STATUS_MAX_TIMEOUT, dialect_for, parse_status
 from adapters.registry import get_preset, resolve
 from test_chat_relay import binding
 
@@ -41,12 +41,19 @@ class ParseTests(unittest.TestCase):
         invalid = [
             {"command": "list", "pattern": "re:^There are (\\d+)", "timeout": 3},
             {"command": "a\nb", "pattern": "re:(?P<count>\\d+)"},
-            {"command": "list", "pattern": "re:(?P<count>\\d+)", "timeout": 60},
         ]
         for config in invalid:
             with self.subTest(config=config):
                 dialect = dialect_for(get_preset("generic"), {"in": {"status": config}})
                 self.assertIsNone(dialect.status_query)
+
+    def test_status_query_timeout_is_capped_at_the_safety_limit(self):
+        dialect = dialect_for(
+            get_preset("generic"),
+            {"in": {"status": {"command": "list", "pattern": "re:(?P<count>\\d+)", "timeout": 60}}},
+        )
+        self.assertIsNotNone(dialect.status_query)
+        self.assertEqual(dialect.status_query[2], STATUS_MAX_TIMEOUT)
 
 
 class ReplyLinesTests(unittest.TestCase):
