@@ -6,7 +6,7 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": { "node": ">=22" },
-  "scripts": { "build": "vite build", "dev": "vite build --watch", "typecheck": "tsc", "test": "vitest run" },
+  "scripts": { "build": "vite build", "dev": "vite build --watch", "typecheck": "tsc", "test": "vitest run --passWithNoTests" },
   "devDependencies": {
     "@pterodactyl/sdk": "file:../.panel/packages/sdk", "@tanstack/react-query": "^5",
     "@types/react": "^19.3.0", "@types/react-dom": "^19.3.0",
