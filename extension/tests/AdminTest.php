@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Pterodactyl\\Tests\\Pest\\Integration\\PteroRelay\\AdminTest;
+namespace Pterodactyl\Tests\Pest\Integration\PteroRelay\AdminTest;
 
-use Illuminate\\Foundation\\Testing\\DatabaseTransactions;
-use Pterodactyl\\Models\\User;
-use Pterodactyl\\Tests\\Integration\\IntegrationTestCase;
-use Pterodactyl\\Tests\\Integration\\PteroRelay\\Support;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Pterodactyl\Models\User;
+use Pterodactyl\Tests\Integration\IntegrationTestCase;
+use Pterodactyl\Tests\Integration\PteroRelay\Support;
 
 uses(IntegrationTestCase::class, DatabaseTransactions::class);
 
