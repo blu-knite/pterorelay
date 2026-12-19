@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pterorelay/adapters/preset.schema.json",
+  "title": "Built-in game preset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "out", "in"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 80},
+    "order": {"type": "integer", "minimum": 0, "maximum": 10000},
+    "notes": {"type": "string", "maxLength": 1000},
+    "status": {"enum": ["verified", "likely", "unverified"]},
+    "avatar_url": {"type": ["string", "null"]},
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eggs": {"type": "array", "items": {"type": "string"}},
+        "images": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "out": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "template": {"type": "string", "maxLength": 1000},
+        "style": {"enum": ["plain", "minecraft_json", "minecraft_legacy", "terraria", "unity_rich"]},
+        "escape": {"enum": ["none", "json_string", "double_quotes"]},
+        "strip": {"type": "string", "maxLength": 50},
+        "max_length": {"type": "integer", "minimum": 16, "maximum": 4000},
+        "label": {"type": "string", "maxLength": 32},
+        "label_color": {"type": "integer", "minimum": 0, "maximum": 16777215}
+      }
+    },
+    "in": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strip_ansi": {"type": "boolean"},
+        "line_prefix": {"anyOf": [{"const": "auto"}, {"type": "string", "maxLength": 500}]},
+        "patterns": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "chat": {"$ref": "#/$defs/pattern"},
+            "broadcast": {"$ref": "#/$defs/pattern"},
+            "join": {"$ref": "#/$defs/pattern"},
+            "leave": {"$ref": "#/$defs/pattern"},
+            "advancement": {"$ref": "#/$defs/pattern"},
+            "death": {"$ref": "#/$defs/pattern"},
+            "server_ready": {"$ref": "#/$defs/pattern"},
+            "server_stop": {"$ref": "#/$defs/pattern"}
+          }
+        },
+        "ignore": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 500}},
+        "custom_triggers": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/trigger"}},
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command", "pattern"],
+          "properties": {
+            "command": {"type": "string", "maxLength": 100},
+            "pattern": {"type": "string", "maxLength": 500},
+            "timeout": {"type": "number", "minimum": 1, "maximum": 10}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pattern": {"type": ["string", "null"], "maxLength": 500},
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pattern", "message"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "name": {"type": "string", "maxLength": 80},
+        "enabled": {"type": "boolean"},
+        "pattern": {"type": "string", "minLength": 1, "maxLength": 500},
+        "message": {"type": "string", "maxLength": 1800},
+        "format": {"enum": ["embed", "plain", "webhook"]},
+        "destination": {"enum": ["chat", "notification"]},
+        "priority": {"type": "integer", "minimum": -100, "maximum": 100},
+        "color": {"type": ["string", "null"], "pattern": "^#[0-9A-Fa-f]{6}$"},
+        "cooldown": {"type": "number", "minimum": 0, "maximum": 3600}
+      }
+    }
+  }
+}

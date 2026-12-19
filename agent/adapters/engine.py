@@ -296,8 +296,38 @@ def _cached_dialect(serialized: str) -> Dialect:
     return build_dialect(json.loads(serialized))
 
 
+def merge_custom_triggers(base: object, overrides: object) -> list:
+    """Custom triggers merge by id: an override with a known id updates that trigger, a new id is added.
+
+    deep_merge would replace the whole list, so a panel override could not change one trigger.
+    """
+    order: list[str] = []
+    by_id: dict[str, dict] = {}
+    for item in base if isinstance(base, list) else []:
+        if isinstance(item, dict) and item.get("id"):
+            key = str(item["id"])
+            if key not in by_id:
+                order.append(key)
+            by_id[key] = item
+    for item in overrides if isinstance(overrides, list) else []:
+        if isinstance(item, dict) and item.get("id"):
+            key = str(item["id"])
+            if key in by_id:
+                by_id[key] = {**by_id[key], **item}
+            else:
+                order.append(key)
+                by_id[key] = item
+    return [by_id[key] for key in order]
+
+
 def dialect_for(preset: dict, overrides: dict | None = None) -> Dialect:
-    merged = deep_merge(preset, overrides if isinstance(overrides, dict) else None)
+    overrides = overrides if isinstance(overrides, dict) else None
+    merged = deep_merge(preset, overrides)
+    override_triggers = ((overrides or {}).get("in") or {}).get("custom_triggers")
+    if isinstance(override_triggers, list):
+        merged.setdefault("in", {})["custom_triggers"] = merge_custom_triggers(
+            ((preset.get("in") or {}).get("custom_triggers")), override_triggers,
+        )
     return _cached_dialect(json.dumps(merged, sort_keys=True))
 
 
