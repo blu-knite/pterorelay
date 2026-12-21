@@ -313,7 +313,7 @@ formatting. The same message from one trigger within three seconds is posted onc
 
 Check patterns before they go live with `python scripts/test_trigger.py --game source 'console line'`
 (add `--pack setup.json` or `--triggers triggers.json` to load yours). Triggers can be shared as a
-trigger pack: a shared JSON game setup with the list under `overrides.in.custom_triggers`. See `presets/counter-strike-round-events.json` for an example.
+trigger pack: a shared JSON game setup with the list under `overrides.in.custom_triggers`. See `agent/adapters/presets/examples/counter-strike-round-events.json` for an example.
 
 ## Alternative: run the agent with Docker
 
@@ -423,7 +423,7 @@ a stable `pterorelay-discord.zip` asset. The package contains what the panel's o
 | --- | --- |
 | `agent/` (`bot.py`, `agent_client.py`, `chat_relay.py`, `wings_console.py`, `i18n.py`, `update_agent.py`, `requirements.txt`) | Agent |
 | `agent/adapters/` | Game chat engine and built-in presets (`agent/adapters/presets/*.json`) |
-| `presets/*.json` | Optional example setup files for manual JSON import/export |
+| `agent/adapters/presets/examples/*.json` | Optional example setup files for manual JSON import/export |
 | `extension/` | Panel extension: PHP routes and controllers, migrations, React screens |
 | `scripts/` | Release, packaging and agent bundle builders |
 | `tests/` | Agent, adapter and packaging tests |
