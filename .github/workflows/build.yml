@@ -61,6 +61,7 @@ jobs:
         run: |
           python scripts/build_agent_bundle.py extension/resources/agent/pterorelay-agent.zip
           mkdir -p release
+          python scripts/build_agent_bundle.py release/pterorelay-agent.zip
           if [[ "$RELEASE_TAG" == v* ]]; then VERSION="$RELEASE_TAG"; else VERSION="v$(python -c "import json;print(json.load(open('extension/extension.json'))['version'])")"; fi
           python scripts/package_extension.py extension "release/pterorelay-discord-${VERSION}.pteroext" --version "$VERSION"
           cp "release/pterorelay-discord-${VERSION}.pteroext" release/pterorelay-discord.zip
