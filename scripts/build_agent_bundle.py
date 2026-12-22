@@ -18,12 +18,16 @@ AGENT = ROOT / "agent"
 RUNTIME_FILES = ("bot.py", "agent_client.py", "chat_relay.py", "wings_console.py", "i18n.py", "update_agent.py", "requirements.txt")
 
 
+PACKAGE_DIRS = ("adapters", "handlers", "components", "utils")
+
+
 def bundle_files() -> list[Path]:
     files = [AGENT / name for name in RUNTIME_FILES]
-    files += sorted(
-        path for path in (AGENT / "adapters").rglob("*")
-        if path.is_file() and path.suffix in {".py", ".json"} and "__pycache__" not in path.parts
-    )
+    for package in PACKAGE_DIRS:
+        files += sorted(
+            path for path in (AGENT / package).rglob("*")
+            if path.is_file() and path.suffix in {".py", ".json"} and "__pycache__" not in path.parts
+        )
     return files
 
 
