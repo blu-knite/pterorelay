@@ -121,7 +121,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.chat.send = AsyncMock()
         self.notify = MagicMock(spec=discord.TextChannel)
         self.notify.send = AsyncMock()
-        self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock())
+        self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock())
         channels = {10: self.chat, 20: self.notify}
         isolate_config(self)
         self.patches = [
@@ -134,14 +134,29 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    async def deliver(self, binding_extra=None, **fields):
-        d = dialect([trigger(pattern="re:^boss (.+)$", message="{1} on {server}", **fields)])
+    async def deliver(self, binding_extra=None, pattern="re:^boss (.+)$", **fields):
+        d = dialect([trigger(pattern=pattern, message="{1} on {server}", **fields)])
         event = parse_line(d, "boss Ender")
         await m_chat.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
 
     async def test_embed_goes_to_the_chat_channel_with_the_server_name(self):
         await self.deliver(color="#112233")
-        self.relay.post_event.assert_awaited_once_with(self.chat, "Ender on My Server", 0x112233)
+        channel, embed = self.relay.post_embed.await_args.args
+        self.assertIs(channel, self.chat)
+        self.assertEqual((embed.description, embed.colour.value), ("Ender on My Server", 0x112233))
+
+    async def test_embed_style_and_webhook_identity_are_rendered(self):
+        await self.deliver(pattern="re:^boss (?P<player>.+)$",
+            color="#112233",
+            embed_style={"title": "Boss: {message}", "footer": "on {server}", "thumbnail": "https://img.example/{player}.png"},
+            webhook={"name": "{player} the Boss", "icon": "https://img.example/{player}.png"},
+        )
+        _, embed = self.relay.post_embed.await_args.args
+        self.assertEqual(embed.title, "Boss: Ender on My Server")
+        self.assertEqual(embed.footer.text, "on My Server")
+        self.assertEqual(embed.thumbnail.url, "https://img.example/Ender.png")
+        self.assertEqual(self.relay.post_embed.await_args.kwargs["username"], "Ender the Boss")
+        self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/Ender.png")
 
     async def test_plain_text_is_sent_without_mentions(self):
         await self.deliver(format="plain")
@@ -150,17 +165,17 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_webhook_format_posts_as_the_trigger_name(self):
         await self.deliver(format="webhook")
-        self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server")
+        self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server", avatar_url=None)
 
     async def test_event_channel_setting_routes_the_event(self):
         with temp_config({"servers": {"abcd1234": {"event_channels": {"T": "20"}}}}):
             await self.deliver()
-        self.assertIs(self.relay.post_event.await_args.args[0], self.notify)
+        self.assertIs(self.relay.post_embed.await_args.args[0], self.notify)
 
     async def test_event_without_its_own_channel_uses_the_chat_channel(self):
         with temp_config({"servers": {"abcd1234": {"event_channels": {"other": "20"}}}}):
             await self.deliver()
-        self.assertIs(self.relay.post_event.await_args.args[0], self.chat)
+        self.assertIs(self.relay.post_embed.await_args.args[0], self.chat)
 
 
 if __name__ == "__main__":

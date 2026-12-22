@@ -71,7 +71,6 @@
         "enabled": {"type": "boolean"},
         "embed": {"type": "boolean"},
         "message": {"type": ["string", "null"], "maxLength": 1000},
-        "destination": {"enum": ["chat", "notification"]},
         "embed_style": {
           "type": "object",
           "additionalProperties": false,

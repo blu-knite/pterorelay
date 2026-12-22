@@ -3,7 +3,8 @@
 Each event has a pattern and may set `enabled`, `embed`, `message`, `destination`, `embed_style`
 and `webhook`. An event that sets none of the extras keeps the built-in path the engine already
 runs (in.patterns). An event with extras, or an event the engine has no built-in for (kick, ban,
-gag, ...), becomes a custom trigger, which the engine already renders.
+gag, ...), becomes a custom trigger, which the engine already renders. Which Discord channel an
+event posts to is set in the agent's settings, not in the preset.
 """
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ DEFAULT_MESSAGES = {
     "ban": "{player} was banned",
     "gag": "{player} was gagged",
 }
-DEFAULT_DESTINATION = "chat"
 
 
 def is_v2(data: object) -> bool:
@@ -61,7 +61,8 @@ def to_legacy(data: dict) -> dict:
             "message": event.get("message") or DEFAULT_MESSAGES.get(name, "{line}"),
             "format": "embed" if embed else "plain",
             "color": style.get("color") if embed else None,
-            "destination": event.get("destination") or DEFAULT_DESTINATION,
+            "embed_style": {key: value for key, value in style.items() if key != "color"},
+            "webhook": event.get("webhook") or {},
         })
     inbound["patterns"] = patterns
     inbound["custom_triggers"] = custom

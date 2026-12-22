@@ -108,6 +108,16 @@ async def on_message(message: discord.Message):
             pass
 
 
+_TEMPLATE_FIELD = re.compile(r"\{(player|server|message)\}")
+
+
+def _render(template: object, values: dict) -> str | None:
+    """Fill {player}, {server} and {message} in a webhook or embed template; None when empty."""
+    if not isinstance(template, str) or not template:
+        return None
+    return _TEMPLATE_FIELD.sub(lambda found: str(values.get(found.group(1), "")), template).strip() or None
+
+
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = (event.custom_name or "custom") if event.kind == "custom" else event.kind
     channel_id = m_channels.event_channel_id(server_id, key, binding)
@@ -122,13 +132,29 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     if event.kind == "custom":
         server_name = m_access.configured_servers().get(server_id, server_id)
         text = (event.message or "").replace("{server}", server_name)
-        if event.custom_format == "plain":
-            await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
-        elif event.custom_format == "webhook":
-            await CHAT_RELAY.post_custom(channel, event.custom_name or "Event", text)
-        else:
+        hook = event.custom_webhook or {}
+        style = event.custom_style or {}
+        # Names are shown as they are; URLs get the player's name percent-encoded.
+        values = {"player": event.player or "", "server": server_name, "message": text}
+        url_values = {**values, "player": urllib.parse.quote(values["player"], safe="")}
+        username = (_render(hook.get("name"), values) or "")[:80] or None
+        avatar = _render(hook.get("icon"), url_values)
+        if event.custom_format == "webhook":
+            await CHAT_RELAY.post_custom(channel, username or event.custom_name or "Event", text, avatar_url=avatar)
+        elif event.custom_format == "embed":
             color = int(event.custom_color[1:], 16) if event.custom_color else event_color("server", binding.get("event_colors"))
-            await CHAT_RELAY.post_event(channel, text, color)
+            embed = discord.Embed(description=text[:4000], color=color)
+            if title := _render(style.get("title"), values):
+                embed.title = title[:256]
+            if footer := _render(style.get("footer"), values):
+                embed.set_footer(text=footer[:2048])
+            if thumbnail := _render(style.get("thumbnail"), url_values):
+                embed.set_thumbnail(url=thumbnail)
+            await CHAT_RELAY.post_embed(channel, embed, username=username, avatar_url=avatar)
+        elif username or avatar:
+            await CHAT_RELAY.post_plain(channel, text, username=username, avatar_url=avatar)
+        else:
+            await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
         return
     if event.kind == "chat":
         avatar = (

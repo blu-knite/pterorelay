@@ -1,11 +1,8 @@
-import copy
-import glob
 import json
 import unittest
-from pathlib import Path
 
 from adapters import validation
-from adapters.engine import dialect_for
+from adapters.engine import dialect_for, parse_line
 from adapters.event_model import to_legacy
 from adapters.registry import PRESET_DIR, presets
 
@@ -85,6 +82,33 @@ class EventTests(unittest.TestCase):
     def test_webhook_name_and_icon_are_accepted(self):
         data = base_v2({"chat": {"pattern": "^c$", "webhook": {"name": "{player}", "icon": "{avatar}"}}})
         self.assertEqual(validation.check_preset(data), [])
+
+    def test_destination_is_no_longer_a_preset_option(self):
+        problems = validation.check_preset(base_v2({"join": {"pattern": "^j$", "destination": "chat"}}))
+        self.assertTrue(any("destination" in problem for problem in problems))
+
+    def test_embed_style_and_webhook_reach_the_engine(self):
+        data = base_v2({"kick": {
+            "pattern": "^\"(?P<player>.{1,64}?)<\\d+>\" kicked",
+            "embed": True,
+            "message": "{player} was kicked",
+            "embed_style": {"title": "Kick", "color": "#FF0000", "footer": "{server}"},
+            "webhook": {"name": "{player} (moderator)", "icon": "https://img.example/{player}.png"},
+        }})
+        legacy = to_legacy(data)
+        trigger = legacy["in"]["custom_triggers"][0]
+        self.assertEqual(trigger["embed_style"], {"title": "Kick", "footer": "{server}"})
+        self.assertEqual(trigger["webhook"]["name"], "{player} (moderator)")
+        self.assertEqual(trigger["color"], "#FF0000")
+        self.assertNotIn("destination", trigger)
+
+    def test_engine_takes_the_player_from_a_named_capture(self):
+        data = base_v2({"kick": {"pattern": "^\"(?P<player>.{1,64}?)<\\d+>\" kicked", "embed": True,
+                                 "message": "{player} was kicked"}})
+        dialect = dialect_for(to_legacy(data))
+        event = parse_line(dialect, '"Alice<3>" kicked')
+        self.assertEqual((event.kind, event.player, event.message), ("custom", "Alice", "Alice was kicked"))
+        self.assertEqual(event.custom_style, {})
 
     def test_version_1_presets_still_pass_through_unchanged(self):
         legacy = {"id": "old", "name": "Old", "out": {}, "in": {"patterns": {"join": "^j$"}}}

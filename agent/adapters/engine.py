@@ -80,6 +80,8 @@ class GameEvent:
     custom_cooldown: float = 0
     custom_name: str | None = None
     custom_destination: str = "chat"
+    custom_style: dict | None = None  # embed title, footer and thumbnail templates
+    custom_webhook: dict | None = None  # webhook name and icon templates
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,13 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
     return compiled
 
 
+def _text_fields(value: object, keys: tuple[str, ...]) -> dict:
+    """Keep only the named string templates, capped in length."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: value[key][:500] for key in keys if isinstance(value.get(key), str) and value[key].strip()}
+
+
 def _trigger_list(value: object) -> list:
     return value[:MAX_CUSTOM_TRIGGERS] if isinstance(value, list) else []
 
@@ -266,6 +275,8 @@ def build_dialect(data: dict) -> Dialect:
         except (TypeError, ValueError):
             priority = 0
         config = {
+            "embed_style": _text_fields(item.get("embed_style"), ("title", "footer", "thumbnail")),
+            "webhook": _text_fields(item.get("webhook"), ("name", "icon")),
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
             "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
@@ -384,10 +395,11 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         template = config["message"]
         rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
         return GameEvent(
-            "custom", message=rendered, raw=cleaned, custom_id=config["id"],
+            "custom", player=(groups.get("player") or None), message=rendered, raw=cleaned, custom_id=config["id"],
             custom_format=config["format"], custom_color=config["color"],
             custom_cooldown=config["cooldown"], custom_name=config["name"],
             custom_destination=config["destination"],
+            custom_style=config["embed_style"], custom_webhook=config["webhook"],
         )
     return None
 

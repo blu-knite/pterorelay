@@ -91,24 +91,48 @@ class ChatRelay:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    async def post_custom(self, channel: discord.TextChannel, name: str, text: str) -> None:
-        """A custom trigger message sent as ``name`` through the channel webhook."""
-        content = sanitize(text, 1800)
-        if not content:
-            return
+    async def _send_as(
+        self, channel: discord.TextChannel, *, content: str | None = None, embed: discord.Embed | None = None,
+        username: str | None = None, avatar_url: str | None = None,
+    ) -> None:
+        """Send through the channel webhook (with a name and icon when given), else as the bot."""
         webhook = await self.webhook_for(channel)
         if webhook is not None:
             try:
-                await webhook.send(content, username=webhook_username(name), allowed_mentions=discord.AllowedMentions.none())
+                await webhook.send(
+                    content, embed=embed, username=username, avatar_url=avatar_url,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
                 return
             except discord.NotFound:
                 self.webhooks.pop(channel.id, None)
             except discord.HTTPException:
                 logger.warning("Webhook delivery failed in #%s; falling back to a bot message", channel.name)
-        await channel.send(
-            f"**{discord.utils.escape_markdown(webhook_username(name))}**: {content}",
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        if content is not None and username:
+            content = f"**{discord.utils.escape_markdown(username)}**: {content}"
+        await channel.send(content, embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    async def post_custom(
+        self, channel: discord.TextChannel, name: str, text: str, *, avatar_url: str | None = None,
+    ) -> None:
+        """A custom trigger message sent as ``name`` (and the icon, when given) through the channel webhook."""
+        content = sanitize(text, 1800)
+        if not content:
+            return
+        await self._send_as(channel, content=content, username=webhook_username(name), avatar_url=avatar_url)
+
+    async def post_plain(
+        self, channel: discord.TextChannel, text: str, *, username: str | None = None, avatar_url: str | None = None,
+    ) -> None:
+        content = sanitize(text, 1800)
+        if content:
+            await self._send_as(channel, content=content, username=username, avatar_url=avatar_url)
+
+    async def post_embed(
+        self, channel: discord.TextChannel, embed: discord.Embed, *, username: str | None = None,
+        avatar_url: str | None = None,
+    ) -> None:
+        await self._send_as(channel, embed=embed, username=username, avatar_url=avatar_url)
 
     async def post_event(self, channel: discord.TextChannel, text: str, color: int) -> None:
         await channel.send(
