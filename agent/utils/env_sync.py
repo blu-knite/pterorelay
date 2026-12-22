@@ -29,13 +29,12 @@ SYNCED_KEYS = (
     "RELAY_BOT_IDS",
     "ENABLE_DEBUG_COMMANDS",
     "HEALTH_FILE",
-    "P_SERVER_UUID",
     "AUTO_UPDATE",
     "ALLOW_INSECURE_PANEL",
 )
 
 # Selects the persistent config path; it is written to .env, not config.json.
-ENV_ONLY_KEYS = ("CONFIG_FILE",)
+ENV_ONLY_KEYS = ("CONFIG_FILE", "P_SERVER_UUID")
 
 
 def _read_config(path: Path) -> dict:
@@ -136,5 +135,9 @@ def sync_environment(
     _write_config(config_path, merged)
     env_values = dict(merged)
     env_values["CONFIG_FILE"] = str(config_path)
+    # P_SERVER_UUID is injected per Pterodactyl server and must never leak into
+    # persistent shared config; preserve only an explicitly configured .env value.
+    if from_file.get("P_SERVER_UUID"):
+        env_values["P_SERVER_UUID"] = str(from_file["P_SERVER_UUID"])
     _write_env(env_path, env_values)
     return merged
