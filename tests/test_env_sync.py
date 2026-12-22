@@ -55,8 +55,25 @@ class EnvironmentSyncTests(unittest.TestCase):
         result = sync_environment(self.env, self.config, {})
         self.assertEqual(result["DISCORD_TOKEN"], value)
 
-    def test_only_known_keys_are_supported(self):
-        self.assertIn("PTERORELAY_AGENT_SECRET", SYNCED_KEYS)
+    def test_all_runtime_environment_keys_are_supported(self):
+        expected = {
+            "DISCORD_TOKEN", "PANEL_PUBLIC_URL", "PTERORELAY_AGENT_ID",
+            "PTERORELAY_AGENT_SECRET", "DEFAULT_LOCALE", "LOG_LEVEL",
+            "API_CONCURRENCY", "CONSOLE_POLL_SECONDS", "CONSOLE_MODE",
+            "RELAY_BOT_IDS", "ENABLE_DEBUG_COMMANDS", "HEALTH_FILE",
+            "P_SERVER_UUID", "AUTO_UPDATE", "ALLOW_INSECURE_PANEL",
+        }
+        self.assertEqual(set(SYNCED_KEYS), expected)
+
+    def test_config_file_from_env_selects_path_but_is_not_mirrored(self):
+        selected = self.root / "persistent" / "agent-config.json"
+        self.env.write_text(f'CONFIG_FILE="{selected}"\\nENABLE_DEBUG_COMMANDS="true"\\n')
+        result = sync_environment(self.env, process_env={})
+        self.assertTrue(selected.exists())
+        stored = json.loads(selected.read_text())
+        self.assertNotIn("CONFIG_FILE", stored["environment"])
+        self.assertEqual(stored["environment"]["ENABLE_DEBUG_COMMANDS"], "true")
+        self.assertIn(f'CONFIG_FILE="{selected}"', self.env.read_text())
 
 
 if __name__ == "__main__":
