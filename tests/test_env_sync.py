@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent.utils.env_sync import SYNCED_KEYS, sync_environment
+from agent.utils.env_sync import ENV_ONLY_KEYS, SYNCED_KEYS, sync_environment
 
 
 class EnvironmentSyncTests(unittest.TestCase):
@@ -61,9 +61,10 @@ class EnvironmentSyncTests(unittest.TestCase):
             "PTERORELAY_AGENT_SECRET", "DEFAULT_LOCALE", "LOG_LEVEL",
             "API_CONCURRENCY", "CONSOLE_POLL_SECONDS", "CONSOLE_MODE",
             "RELAY_BOT_IDS", "ENABLE_DEBUG_COMMANDS", "HEALTH_FILE",
-            "P_SERVER_UUID", "AUTO_UPDATE", "ALLOW_INSECURE_PANEL",
+            "AUTO_UPDATE", "ALLOW_INSECURE_PANEL",
         }
         self.assertEqual(set(SYNCED_KEYS), expected)
+        self.assertIn("P_SERVER_UUID", ENV_ONLY_KEYS)
 
     def test_config_file_from_env_selects_path_but_is_not_mirrored(self):
         selected = self.root / "persistent" / "agent-config.json"
