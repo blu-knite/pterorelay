@@ -42,6 +42,9 @@ CONSOLE_RELAY_TARGETS: set[str] = set()
 
 # auto: Wings websocket, polling while it is down; websocket: never poll; poll: never stream.
 CONSOLE_MODE = os.getenv("CONSOLE_MODE", "auto").strip().lower()
+if CONSOLE_MODE not in ("auto", "websocket", "poll"):
+    logger.warning("Unknown CONSOLE_MODE %r; using auto", CONSOLE_MODE)
+    CONSOLE_MODE = "auto"
 
 
 CONSOLE_STREAMS: dict[str, ConsoleStream] = {}

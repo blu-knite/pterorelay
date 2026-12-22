@@ -21,23 +21,6 @@ from utils import state as m_state
 from utils import panel_api as m_panel
 from utils import access as m_access
 from utils import text as m_text
-from handlers import console as m_console
-from handlers import status as m_status
-from handlers import heartbeat as m_heartbeat
-
-
-if m_console.CONSOLE_MODE not in ("auto", "websocket", "poll"):
-    logger.warning("Unknown CONSOLE_MODE %r; using auto", m_console.CONSOLE_MODE)
-    m_console.CONSOLE_MODE = "auto"
-
-
-for background_task in (
-    m_status.poll_server_statuses, m_status.update_status_messages, m_heartbeat.update_bot_presence, m_heartbeat.update_health_marker,
-    m_heartbeat.sync_agent_heartbeat, m_console.relay_console_events,
-):
-    @background_task.before_loop
-    async def wait_for_ready():
-        await m_client.bot.wait_until_ready()
 
 
 # ─── Components ──────────────────────────────────────────────────────────────

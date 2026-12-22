@@ -38,3 +38,14 @@ async def on_ready():
     logger.info("Heartbeat, console relay, live status, presence and healthcheck tasks started")
     # Pterodactyl's egg waits for this line to mark the agent server as running.
     logger.info("PteroRelay agent ready")
+
+
+# Background loops wait for the Discord client to be ready before their first run.
+for background_task in (
+    m_status.poll_server_statuses, m_status.update_status_messages, m_heartbeat.update_bot_presence,
+    m_heartbeat.update_health_marker, m_heartbeat.sync_agent_heartbeat, m_console.relay_console_events,
+):
+    @background_task.before_loop
+    async def wait_for_ready():
+        await m_client.bot.wait_until_ready()
+
