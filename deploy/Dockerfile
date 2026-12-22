@@ -13,6 +13,9 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 # Copy the agent runtime as a single immutable image layer.
 COPY agent/bot.py agent/agent_client.py agent/chat_relay.py agent/wings_console.py agent/i18n.py ./
 COPY agent/adapters ./adapters
+COPY agent/handlers ./handlers
+COPY agent/components ./components
+COPY agent/utils ./utils
 
 # Keep legacy-mode state on a persistent volume.
 RUN mkdir -p /data && chmod 777 /data

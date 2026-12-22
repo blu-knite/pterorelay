@@ -20,6 +20,8 @@ from agent_client import AgentClient, ConsoleUnavailable, DiscordActor
 from adapters.console import ConsoleTailer, PlayerTracker
 from adapters.engine import ChatOut, Dialect, parse_line, render_outgoing, parse_status
 from adapters.registry import catalog as adapter_catalog, resolve as resolve_adapter
+from handlers import slash_commands as slash_components
+from utils.context import ComponentContext
 from wings_console import ConsoleStream
 from chat_relay import (
     ChatRelay, discord_message_text, event_color,
@@ -1801,6 +1803,21 @@ async def on_ready():
     logger.info("Heartbeat, console relay, live status, presence and healthcheck tasks started")
     # Pterodactyl's egg waits for this line to mark the agent server as running.
     logger.info("PteroRelay agent ready")
+
+
+# ─── Components ──────────────────────────────────────────────────────────────
+# Commands in components/ are built from this context; they never import bot.py.
+COMPONENT_CONTEXT = ComponentContext(
+    logger=logger,
+    agent_client=lambda: AGENT_CLIENT,
+    get_http_session=get_http_session,
+    server_uuid=server_uuid,
+    has_server_access=has_server_access,
+    server_autocomplete=server_autocomplete,
+    tr=tr,
+    simple_embed=simple_embed,
+)
+COMPONENT_COMMANDS = slash_components.load(bot.tree, COMPONENT_CONTEXT, logger)
 
 
 def validate_environment() -> str:
