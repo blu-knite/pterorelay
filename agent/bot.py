@@ -4,8 +4,12 @@ import logging
 import os
 
 from dotenv import load_dotenv
+from utils.env_sync import sync_environment
 
-load_dotenv()
+# Synchronize agent-root .env with persistent data/config.json before modules
+# snapshot environment values during import. Existing process variables win.
+sync_environment()
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"), override=False)
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",

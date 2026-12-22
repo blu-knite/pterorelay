@@ -72,6 +72,13 @@ export function agentEgg(panelUrl: string) {
             variable('Log level', 'LOG_LEVEL', 'DEBUG, INFO, WARNING or ERROR.', 'INFO', 'required|in:DEBUG,INFO,WARNING,ERROR', true),
             variable('Auto update', 'AUTO_UPDATE', 'Update the agent to the panel extension version on every start (1 = yes).', '1', 'required|in:0,1', true),
             variable('Console poll seconds', 'CONSOLE_POLL_SECONDS', 'How often game consoles are read for chat relay.', '3', 'required|integer|between:2,60', true),
+            variable('Console mode', 'CONSOLE_MODE', 'Console transport: auto, websocket or poll.', 'auto', 'required|in:auto,websocket,poll', true),
+            variable('API concurrency', 'API_CONCURRENCY', 'Maximum number of concurrent panel API requests.', '5', 'required|integer|between:1,50', true),
+            variable('Relay bot IDs', 'RELAY_BOT_IDS', 'Comma-separated Discord bot user IDs to ignore in relayed game chat.', '', 'nullable|string|max:1000', true),
+            variable('Enable debug commands', 'ENABLE_DEBUG_COMMANDS', 'Enable the temporary /relaylogs command (true/false).', 'false', 'required|in:0,1,true,false,yes,no,on,off', true),
+            variable('Health marker file', 'HEALTH_FILE', 'Path to the agent health marker file.', '/tmp/ptero-bot-health', 'required|string|max:255', true),
+            variable('Config file', 'CONFIG_FILE', 'Path to the persistent agent config.json file.', 'config.json', 'required|string|max:255', true),
+            variable('Allow insecure panel URL', 'ALLOW_INSECURE_PANEL', 'Allow the updater to download code over HTTP. Keep disabled unless required.', '0', 'required|in:0,1', true),
         ],
     };
 }

@@ -14,11 +14,18 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       API_CONCURRENCY: ${API_CONCURRENCY:-5}
       CONSOLE_POLL_SECONDS: ${CONSOLE_POLL_SECONDS:-3}
-      CONFIG_FILE: /data/config.json
+      CONSOLE_MODE: ${CONSOLE_MODE:-auto}
+      RELAY_BOT_IDS: ${RELAY_BOT_IDS:-}
+      ENABLE_DEBUG_COMMANDS: ${ENABLE_DEBUG_COMMANDS:-false}
+      AUTO_UPDATE: ${AUTO_UPDATE:-1}
+      ALLOW_INSECURE_PANEL: ${ALLOW_INSECURE_PANEL:-0}
+      HEALTH_FILE: ${HEALTH_FILE:-/tmp/ptero-bot-health}
+      P_SERVER_UUID: ${P_SERVER_UUID:-}
+      CONFIG_FILE: ${CONFIG_FILE:-/data/config.json}
     volumes:
       - pterorelay-data:/data
     healthcheck:
-      test: ["CMD", "python", "-c", "from pathlib import Path; import sys,time; p=Path('/tmp/ptero-bot-health'); sys.exit(0 if p.exists() and time.time()-p.stat().st_mtime < 90 else 1)"]
+      test: ["CMD", "python", "-c", "from pathlib import Path; import os,sys,time; p=Path(os.getenv('HEALTH_FILE', '/tmp/ptero-bot-health')); sys.exit(0 if p.exists() and time.time()-p.stat().st_mtime < 90 else 1)"]
       interval: 60s
       timeout: 5s
       retries: 3

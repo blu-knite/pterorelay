@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import shlex
 import sys
 import urllib.request
 import zipfile
@@ -22,6 +23,31 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TIMEOUT = 60
+
+
+def load_local_env() -> None:
+    """Read updater settings from .env without requiring third-party packages."""
+    path = HERE / ".env"
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        value = value.strip()
+        if value.startswith(("'", '"')):
+            try:
+                parsed = shlex.split(value, posix=True)
+                value = parsed[0] if parsed else ""
+            except ValueError:
+                continue
+        else:
+            value = value.split(" #", 1)[0].strip()
+        os.environ[key] = value
 
 
 def fetch(url: str) -> bytes:
@@ -50,13 +76,14 @@ def install(bundle: bytes) -> None:
 
 
 def main() -> int:
+    load_local_env()
     force = "--install" in sys.argv[1:]
     panel = os.getenv("PANEL_PUBLIC_URL", "").strip().rstrip("/")
     if not panel:
         print("PANEL_PUBLIC_URL is not set; cannot download the PteroRelay agent.")
         return 0 if (HERE / "bot.py").exists() else 1
     # Downloaded code is executed: never fetch it over plain HTTP unless explicitly allowed.
-    if not panel.startswith("https://") and os.getenv("ALLOW_INSECURE_PANEL", "0") != "1":
+    if not panel.startswith("https://") and os.getenv("ALLOW_INSECURE_PANEL", "0").strip().lower() not in {"1", "true", "yes", "on"}:
         print("PANEL_PUBLIC_URL must use https:// to update the agent (set ALLOW_INSECURE_PANEL=1 to override).")
         return 0 if (HERE / "bot.py").exists() else 1
     if not force and os.getenv("AUTO_UPDATE", "1").strip().lower() in {"0", "false", "no", "off"}:
