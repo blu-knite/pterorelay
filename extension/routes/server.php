@@ -94,6 +94,7 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->adapter_config = $decode($binding->adapter_config);
         $binding->event_colors = $decode($binding->event_colors);
         $binding->disabled_features = $decode($binding->disabled_features) ?? [];
+        $binding->event_channels = $decode($binding->event_channels);
         $binding->chat_enabled = (bool) $binding->chat_enabled;
         // Only a hint for the Game dropdown; nothing is stored until the user saves the integration.
         $binding->suggested_adapter = $binding->game_adapter === null && is_array($binding->adapters)
@@ -125,6 +126,8 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         'disabled_features' => ['present', 'nullable', 'array', 'max:20'],
         'disabled_features.*' => ['string', 'distinct', 'in:chat_out,colors_out,chat_in,join_leave,death,advancements,server_messages,server_status'],
+        'event_channels' => ['sometimes', 'nullable', 'array:chat,join,leave,death,advancement,broadcast,server_status'],
+        'event_channels.*' => ['nullable', 'string', 'regex:/^\\d{1,20}$/'],
         'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url'],
         'adapter_config.out' => ['sometimes', 'array:template,style,escape,max_length,label,strip'],
         'adapter_config.out.strip' => ['sometimes', 'nullable', 'string', 'max:32'],
@@ -159,6 +162,15 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     // Every game server relays into its own channel. The other server is not named: it may belong
     // to another customer in the same Discord server. Without any channel the UI warns instead.
     $resolvedChannel = $binding->integration_channel_id;
+    $eventChannels = array_filter($data['event_channels'] ?? [], fn ($channel): bool => $channel !== null && $channel !== '');
+    foreach ($eventChannels as $channel) {
+        abort_unless(
+            DB::table('ext_pterorelay_discord_channels')
+                ->where('guild_id', $binding->guild_id)->where('discord_id', $channel)->exists(),
+            422,
+            'A channel does not belong to this Discord server.',
+        );
+    }
     if ((bool) $data['chat_enabled'] && $resolvedChannel !== null
         && in_array((string) $resolvedChannel, $usedChannels((int) $binding->guild_id, $bindingId), true)) {
         $name = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)
@@ -202,6 +214,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'chat_enabled' => $data['chat_enabled'],
         'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
+        'event_channels' => $eventChannels === [] ? null : json_encode($eventChannels, JSON_THROW_ON_ERROR),
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
     ]);

@@ -1,3 +1,4 @@
+import config_helpers  # noqa: F401 (keeps the repo's .env and config.json untouched)
 import unittest
 
 from scripts.release import VERSION_RE, bumped

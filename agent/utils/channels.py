@@ -27,7 +27,13 @@ def configured_channel(server_id: str, event: str) -> str | None:
 
 
 def event_channel_id(server_id: str, event: str, binding: dict) -> str | None:
-    """The channel id this event posts to for one Discord binding, or None."""
+    """The channel id this event posts to for one Discord binding, or None.
+
+    A channel set in the panel for this event wins; then the local settings; then the defaults.
+    """
+    panel = binding.get("event_channels")
+    if isinstance(panel, dict) and panel.get(event):
+        return str(panel[event])
     configured = configured_channel(server_id, event)
     if configured:
         return configured

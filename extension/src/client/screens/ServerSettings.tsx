@@ -22,6 +22,8 @@ type Binding = {
     /** Chat channels other relaying servers of this Discord server use; ids only. */
     used_channels?: string[];
     disabled_features: string[];
+    /** Discord channel per module event; a missing event uses the chat channel. */
+    event_channels?: Record<string, string> | null;
     /** Preset matching the server's egg or Docker image, only set while no game is chosen. */
     suggested_adapter?: { id: string; source: 'egg' | 'image'; value: string } | null;
     /** The bot's last heartbeat was within 90 seconds when the page loaded. */
@@ -40,12 +42,75 @@ const ESCAPES = ['none', 'json_string', 'double_quotes'];
 const EVENT_DEFAULTS: Record<EventKey, string> = {
     join: '#57F287', leave: '#ED4245', death: '#4F545C', advancement: '#FEE75C', broadcast: '#EB459E', server: '#5865F2',
 };
-/** Display order of the feature toggles; only features the game supports are shown. */
-const FEATURE_ORDER = ['chat_out', 'colors_out', 'chat_in', 'join_leave', 'death', 'advancements', 'server_messages', 'server_status'];
-const CAPABILITY_LABELS: Record<string, string> = {
-    chat_out: 'Discord → game', chat_in: 'Game → Discord', join_leave: 'Join / leave', death: 'Deaths', colors_out: 'Game chat colours',
-    server_messages: 'Server messages', advancements: 'Advancements', server_status: 'Server start / stop',
+/** The modules shown as cards. Only modules the game supports are shown; a module's toggle is its feature. */
+type ModuleDef = {
+    feature: string; title: string; description: string;
+    colors: EventKey[]; channels: { key: string; label: string }[]; note?: string;
 };
+const MODULES: ModuleDef[] = [
+    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
+        colors: [], channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
+    { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.",
+        colors: [], channels: [], note: 'Uses the chat channel set under Discord → game.' },
+    { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.',
+        colors: ['join', 'leave'], channels: [{ key: 'join', label: 'Join channel' }, { key: 'leave', label: 'Leave channel' }] },
+    { feature: 'death', title: 'Deaths', description: 'Post when a player dies.',
+        colors: ['death'], channels: [{ key: 'death', label: 'Death channel' }] },
+    { feature: 'advancements', title: 'Advancements', description: 'Post achievements and advancements.',
+        colors: ['advancement'], channels: [{ key: 'advancement', label: 'Advancement channel' }] },
+    { feature: 'server_messages', title: 'Server messages', description: 'Post broadcasts and messages from the server.',
+        colors: ['broadcast'], channels: [{ key: 'broadcast', label: 'Broadcast channel' }] },
+    { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
+        colors: ['server'], channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
+];
+function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, channelValues, onChannel, disabled = false }: {
+    module: ModuleDef; enabled: boolean; onToggle: () => void;
+    colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
+    channels: Channel[];
+    channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
+    disabled?: boolean;
+}) {
+    const hasOptions = module.colors.length > 0 || module.channels.length > 0;
+    return (
+        <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
+            <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
+                <h4 className="prelay:font-semibold prelay:text-foreground">{module.title}</h4>
+                <button type="button" role="switch" aria-checked={enabled} aria-label={`${module.title}: ${enabled ? 'on' : 'off'}`}
+                    onClick={onToggle} disabled={disabled}
+                    className={`prelay:relative prelay:h-6 prelay:w-11 prelay:shrink-0 prelay:rounded-full prelay:transition ${enabled ? 'prelay:bg-success' : 'prelay:bg-muted-foreground/40'} ${disabled ? 'prelay:opacity-50' : ''}`}>
+                    <span className={`prelay:absolute prelay:left-0.5 prelay:top-0.5 prelay:h-5 prelay:w-5 prelay:rounded-full prelay:bg-white prelay:transition ${enabled ? 'prelay:translate-x-5' : ''}`} />
+                </button>
+            </div>
+            <p className="prelay:text-sm prelay:text-muted-foreground">{module.description}</p>
+            {hasOptions ? <details className="prelay:text-sm">
+                <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
+                <div className="prelay:mt-3 prelay:grid prelay:gap-3">
+                    {module.channels.map(({ key, label }) => {
+                        const value = channelValues[key] ?? '';
+                        const known = channels.some((channel) => channel.discord_id === value);
+                        return (
+                            <label key={key} className="prelay:grid prelay:gap-1">
+                                <span className="prelay:text-muted-foreground">{label}</span>
+                                <select className={fieldClass} value={value} disabled={disabled} onChange={(event) => onChannel(key, event.target.value)}>
+                                    <option value="">Default (chat channel)</option>
+                                    {value && !known && <option value={value}>Unknown channel (previously selected)</option>}
+                                    {channels.map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}{!channel.can_send ? ' (bot cannot send)' : !channel.can_webhook ? ' (no webhooks)' : ''}</option>)}
+                                </select>
+                            </label>
+                        );
+                    })}
+                    {module.colors.map((key) => (
+                        <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
+                            <input type="color" value={colors[key]} disabled={disabled} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
+                            {key} colour
+                        </label>
+                    ))}
+                </div>
+            </details> : <p className="prelay:text-sm prelay:text-muted-foreground">{module.note ?? 'No other settings for this module.'}</p>}
+        </div>
+    );
+}
+
 const fieldClass = 'prelay:min-h-10 prelay:w-full prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-foreground';
 const monoClass = `${fieldClass} prelay:font-mono prelay:text-xs`;
 
@@ -61,6 +126,8 @@ export default function ServerSettings() {
     const [busy, setBusy] = useState(false);
     const [invites, setInvites] = useState<Invite[]>([]);
     const [showLink, setShowLink] = useState(false);
+    // Bumped after a successful save so the editor remounts and re-reads the stored binding.
+    const [editorStamp, setEditorStamp] = useState(0);
     const base = `/api/client/servers/${server.attributes.identifier}/extensions/pterorelay-discord/settings`;
     const load = async () => {
         try {
@@ -119,7 +186,8 @@ export default function ServerSettings() {
             </ol>}
         </div>{bindings.map((binding) => <div key={binding.id} className="prelay:grid prelay:gap-4">
             <BotStatusBanner binding={binding} onShowInvite={() => setShowLink(true)} />
-            <IntegrationEditor base={base} binding={binding} canConsole={canConsole} onSaved={load} />
+            <IntegrationEditor key={`${binding.id}:${editorStamp}`} base={base} binding={binding} canConsole={canConsole}
+                onSaved={async () => { await load(); setEditorStamp((count) => count + 1); }} />
         </div>)}</div>
     </ServerContentBlock>;
 }
@@ -272,7 +340,9 @@ function suggestPattern(form: Advanced, line: string, kind: PatternKey, player: 
 
 type ExportedSetup = {
     format: 'pterorelay-game'; version: 1; game: string; overrides: AdapterConfig | null;
-    event_colors: Partial<Record<EventKey, string>> | null; disabled_features: string[];
+    event_colors: Partial<Record<EventKey, string>> | null;
+    event_channels?: Record<string, string> | null;
+    disabled_features: string[];
 };
 
 function testLine(form: Advanced, line: string): string {
@@ -306,6 +376,9 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [disabled, setDisabled] = useState<string[]>(binding.disabled_features ?? []);
     const toggleFeature = (feature: string) => setDisabled((current) => current.includes(feature) ? current.filter((item) => item !== feature) : [...current, feature]);
     const [colors, setColors] = useState<Record<EventKey, string>>({ ...EVENT_DEFAULTS, ...(binding.event_colors ?? {}) } as Record<EventKey, string>);
+    const [eventChannels, setEventChannels] = useState<Record<string, string>>(binding.event_channels ?? {});
+    const eventChannelsToSave = Object.keys(eventChannels).some((key) => eventChannels[key])
+        ? Object.fromEntries(Object.entries(eventChannels).filter(([, value]) => value)) : null;
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
     const [showAdvanced, setShowAdvanced] = useState(false);
     const [sample, setSample] = useState('');
@@ -314,8 +387,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [suggestMessage, setSuggestMessage] = useState('');
     const [saving, setSaving] = useState(false);
     const channels = binding.available_channels;
-    const defaultChannel = channels.find((channel) => channel.discord_id === binding.integration_channel_id);
-    const chosenChannel = defaultChannel;
+    const chosenChannel = channels.find((channel) => channel.discord_id === binding.integration_channel_id);
     // Every game server needs its own chat channel; the panel refuses one another server relays into.
     const usedChannels = binding.used_channels ?? [];
     const channelTaken = Boolean(binding.integration_channel_id) && usedChannels.includes(binding.integration_channel_id ?? '');
@@ -335,7 +407,11 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 ? { tone: 'warn', text: 'This Discord server has no integration channel yet. Ask an administrator to set one.' }
                 : channelTaken ? { tone: 'warn', text: takenText }
                 : { tone: 'on', text: `Relaying ${adapter.name} chat and events with #${chosenChannel.name}.` };
-    const relayChanged = chatEnabled !== binding.chat_enabled || (adapterId || null) !== binding.game_adapter;
+    // True once any editor state differs from what the server stored; gates the Save button.
+    const dirty = chatEnabled !== binding.chat_enabled
+        || (adapterId || null) !== binding.game_adapter
+        || JSON.stringify(eventChannelsToSave) !== JSON.stringify(binding.event_channels ?? null)
+        || JSON.stringify([...disabled].sort()) !== JSON.stringify([...(binding.disabled_features ?? [])].sort());
     const selectAdapter = (id: string) => {
         setAdapterId(id);
         if (!id) setChatEnabled(false);
@@ -356,7 +432,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
         const setup: ExportedSetup = {
             format: 'pterorelay-game', version: 1, game: adapter.id, overrides: overridesFrom(adapter.defaults, form),
-            event_colors: Object.keys(changedColors).length ? changedColors : null, disabled_features: disabled,
+            event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, disabled_features: disabled,
         };
         const json = JSON.stringify(setup, null, 2);
         const link = document.createElement('a');
@@ -375,6 +451,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setAdapterId(next.id);
         setForm(advancedFrom(next.defaults, setup.overrides ?? null));
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
+        setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
         setDisabled(Array.isArray(setup.disabled_features) ? setup.disabled_features.filter((item): item is string => typeof item === 'string') : []);
         setShowAdvanced(true);
     };
@@ -404,6 +481,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 game_adapter: adapterId || null,
                 chat_enabled: chatEnabled && Boolean(adapterId),
                 event_colors: Object.keys(changedColors).length ? changedColors : null,
+                event_channels: eventChannelsToSave,
                 disabled_features: disabled,
                 // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
                 adapter_config: adapter ? overridesFrom(adapter.defaults, form) : adapterId === binding.game_adapter ? binding.adapter_config : null,
@@ -437,13 +515,13 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         <div className={`prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-3 prelay:rounded-lg prelay:border prelay:p-4 ${relay.tone === 'on'
             ? 'prelay:border-success/60 prelay:bg-success/10'
             : relay.tone === 'warn' ? 'prelay:border-warning/60 prelay:bg-warning/10' : 'prelay:border-border prelay:bg-background'}`}>
-            <button type="button" role="switch" aria-checked={chatEnabled} aria-label="Chat relay" onClick={toggleRelay}
+            <button type="button" role="switch" aria-checked={chatEnabled} aria-label="Chat relay" onClick={toggleRelay} disabled={saving}
                 className={`prelay:relative prelay:h-7 prelay:w-12 prelay:shrink-0 prelay:rounded-full prelay:transition ${chatEnabled ? 'prelay:bg-success' : 'prelay:bg-muted-foreground/50'}`}>
                 <span className={`prelay:absolute prelay:top-1 prelay:h-5 prelay:w-5 prelay:rounded-full prelay:transition-all ${chatEnabled ? 'prelay:left-6 prelay:bg-success-foreground' : 'prelay:left-1 prelay:bg-background'}`} />
             </button>
             <div className="prelay:grid prelay:gap-0.5">
                 <span className="prelay:font-semibold">Chat relay {chatEnabled ? 'on' : 'off'}</span>
-                <span className="prelay:text-sm prelay:text-muted-foreground">{relay.text}{relayChanged ? ' Click Save integration to apply.' : ''}</span>
+                <span className="prelay:text-sm prelay:text-muted-foreground">{relay.text}{dirty ? ' Click Save integration to apply.' : ''}</span>
             </div>
         </div>
         {adapters.length === 0 && <p className="prelay:text-sm prelay:text-muted-foreground">The Discord agent has not reported its game adapters yet. Update the agent and wait for its next heartbeat.</p>}
@@ -461,24 +539,19 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         {adapter && <>
             {adapter.notes && <p className="prelay:text-sm prelay:text-muted-foreground">{adapter.notes}</p>}
             {adapter.status && <p className={`prelay:text-sm ${adapter.status === 'verified' ? 'prelay:text-muted-foreground' : 'prelay:text-warning'}`}>{adapter.status === 'verified' ? '✓ ' : '⚠ '}{STATUS_TEXT[adapter.status]}</p>}
-            <div className="prelay:flex prelay:flex-wrap prelay:gap-2">{FEATURE_ORDER.filter((feature) => adapter.capabilities.includes(feature)).map((feature) => {
-                const enabled = !disabled.includes(feature);
-                return <button key={feature} type="button" aria-pressed={enabled} title={enabled ? 'Enabled — click to turn off' : 'Disabled — click to turn on'}
-                    onClick={() => toggleFeature(feature)}
-                    className={`prelay:rounded prelay:border prelay:px-2 prelay:py-1 prelay:text-xs prelay:transition ${enabled
-                        ? 'prelay:border-primary prelay:bg-primary/15 prelay:text-foreground'
-                        : 'prelay:border-border prelay:text-muted-foreground prelay:line-through prelay:opacity-50'}`}>
-                    {enabled ? '✓ ' : ''}{CAPABILITY_LABELS[feature] ?? feature}
-                </button>;
-            })}
+            <div className="prelay:grid prelay:grid-cols-1 prelay:items-stretch prelay:gap-3 prelay:sm:grid-cols-2 prelay:xl:grid-cols-3">
+                {MODULES.filter((module) => adapter.capabilities.includes(module.feature)).map((module) => (
+                    <ModuleCard key={module.feature} module={module} enabled={!disabled.includes(module.feature)} disabled={saving}
+                        onToggle={() => toggleFeature(module.feature)} colors={colors}
+                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))}
+                        channels={channels} channelValues={eventChannels}
+                        onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))} />
+                ))}
             </div>
+            <div><button type="button" className="prelay:w-fit prelay:text-sm prelay:underline prelay:disabled:opacity-50" disabled={saving}
+                onClick={() => setColors({ ...EVENT_DEFAULTS })}>Reset colours to defaults</button></div>
         </>}
         {chatEnabled && chosenChannel && !chosenChannel.can_webhook && <p className="prelay:text-sm prelay:text-muted-foreground">Without the Manage Webhooks permission, game messages are posted by the bot instead of under the player's name.</p>}
-        <div className="prelay:flex prelay:flex-wrap prelay:gap-4">{(Object.keys(EVENT_DEFAULTS) as EventKey[]).map((key) =>
-            <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:text-sm prelay:capitalize">
-                <input type="color" value={colors[key]} onChange={(event) => setColors((current) => ({ ...current, [key]: event.target.value.toUpperCase() }))} />{key}
-            </label>)}
-        </div>
         {adapter && <div className="prelay:grid prelay:gap-3">
             <button type="button" className="prelay:w-fit prelay:text-sm prelay:underline" onClick={() => setShowAdvanced(!showAdvanced)}>{showAdvanced ? 'Hide' : 'Show'} advanced console settings</button>
             {showAdvanced && <div className="prelay:grid prelay:gap-3">
@@ -507,7 +580,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 </fieldset>
                 <label className="prelay:grid prelay:gap-1 prelay:text-sm">Custom console triggers (JSON array)
                     <textarea className={`${monoClass} prelay:min-h-48 prelay:py-2`} value={form.custom_triggers} onChange={(event) => setForm({ ...form, custom_triggers: event.target.value })} spellCheck={false} />
-                    <span className="prelay:text-xs prelay:text-muted-foreground">Each trigger supports id, name, enabled, pattern (regex or template), message, format (plain/embed), color (#RRGGBB), and cooldown (seconds). Message placeholders include {"{line}"}, {"{server}"}, numbered captures such as {"{1}"}, and named captures such as {"{player}"}.</span>
+                    <span className="prelay:text-xs prelay:text-muted-foreground">Each trigger supports id, name, enabled, pattern (regex or template), message, format (plain/embed/webhook), destination (chat/notification), color (#RRGGBB), cooldown (seconds) and priority. Message placeholders include {"{line}"}, {"{server}"}, numbered captures such as {"{1}"}, and named captures such as {"{player}"}.</span>
                 </label>
                 <p className="prelay:text-xs prelay:text-muted-foreground">Patterns are written like the console line: <code>{'<{player}> {message}'}</code> or <code>{'{player} joined the game'}</code>. Placeholders: <code>{'{player}'}</code>, <code>{'{message}'}</code>, <code>{'{rank}'}</code>, <code>{'{*}'}</code> (anything). Separate alternatives with <code>||</code>. Start with <code>^</code> or <code>re:</code> to use a regular expression.</p>
                 <label className="prelay:grid prelay:gap-1 prelay:text-sm"><span>Line prefix to strip (<code>auto</code> removes common timestamps)</span>
@@ -542,7 +615,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             </div>}
         </div>}
         <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-3">
-            <Button disabled={saving} onClick={() => void save()}>Save integration</Button>
+            <Button disabled={saving || !dirty} onClick={() => void save()}>Save integration</Button>
             <button type="button" className="prelay:text-sm prelay:underline prelay:disabled:opacity-50" disabled={!adapter} onClick={() => void exportSetup()}>Export setup</button>
             <label className="prelay:cursor-pointer prelay:text-sm prelay:underline">Import setup
                 <input type="file" accept="application/json,.json" className="prelay:hidden" onChange={(event) => void importSetup(event)} />
@@ -550,4 +623,3 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         </div>
     </div>;
 }
-

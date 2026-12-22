@@ -89,6 +89,11 @@ function GuildChannels({ guild, onSaved }: { guild: Guild; onSaved: () => Promis
     const [integration, setIntegration] = useState(guild.integration_channel_id ?? '');
     const [notification, setNotification] = useState(guild.notification_channel_id ?? '');
     const [saving, setSaving] = useState(false);
+    useEffect(() => {
+        setIntegration(guild.integration_channel_id ?? '');
+        setNotification(guild.notification_channel_id ?? '');
+    }, [guild]);
+    const dirty = integration !== (guild.integration_channel_id ?? '') || notification !== (guild.notification_channel_id ?? '');
     const stored = [guild.integration_channel_id, guild.notification_channel_id];
     const channels = (guild.channels ?? []).filter((channel) => channel.can_send || stored.includes(channel.discord_id));
     const selectClass = 'prelay:min-h-10 prelay:w-full prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-foreground';
@@ -116,6 +121,6 @@ function GuildChannels({ guild, onSaved }: { guild: Guild; onSaved: () => Promis
         <div className="prelay:font-medium">{guild.name}</div>
         <label className="prelay:grid prelay:gap-1 prelay:text-sm">Integration channel{picker(integration, setIntegration)}</label>
         <label className="prelay:grid prelay:gap-1 prelay:text-sm">Notification channel{picker(notification, setNotification)}</label>
-        <Button disabled={saving} onClick={() => void save()}>Save</Button>
+        <Button disabled={saving || !dirty} onClick={() => void save()}>Save</Button>
     </div>;
 }

@@ -8,7 +8,8 @@ from utils.env_sync import sync_environment
 
 # Synchronize agent-root .env with persistent data/config.json before modules
 # snapshot environment values during import. Existing process variables win.
-sync_environment()
+if os.getenv("PTERORELAY_SKIP_ENV_SYNC", "").strip().lower() not in ("1", "true", "yes", "on"):
+    sync_environment()
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"), override=False)
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
