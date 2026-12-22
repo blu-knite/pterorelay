@@ -19,6 +19,8 @@ CONFIG_LOCK = asyncio.Lock()
 # channel settings come from the panel.
 DEFAULT_CONFIG = {
     "status_messages": {},
+    # Mirrored agent environment settings; secrets are stored with restrictive file permissions.
+    "environment": {},
     "uptime_data": {},
     # Per server: {"address": ..., "mods_url": ..., "event_channels": {event: channel id}}
     "servers": {},
