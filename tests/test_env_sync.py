@@ -66,6 +66,13 @@ class EnvironmentSyncTests(unittest.TestCase):
         self.assertEqual(set(SYNCED_KEYS), expected)
         self.assertIn("P_SERVER_UUID", ENV_ONLY_KEYS)
 
+    def test_pterodactyl_server_uuid_is_not_persisted(self):
+        result = sync_environment(self.env, self.config, {"P_SERVER_UUID": "runtime-server-id"})
+        self.assertNotIn("P_SERVER_UUID", result)
+        stored = json.loads(self.config.read_text())
+        self.assertNotIn("P_SERVER_UUID", stored["environment"])
+        self.assertNotIn("P_SERVER_UUID=", self.env.read_text())
+
     def test_config_file_from_env_selects_path_but_is_not_mirrored(self):
         selected = self.root / "persistent" / "agent-config.json"
         self.env.write_text(f'CONFIG_FILE="{selected}"\nENABLE_DEBUG_COMMANDS="true"\n')
