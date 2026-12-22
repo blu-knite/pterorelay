@@ -21,6 +21,11 @@ from wings_console import ConsoleStream
 ORIGIN = "https://panel.example.com"
 
 
+from config_helpers import install_default_config
+
+install_default_config()
+
+
 class FakeWings:
     """A Wings console websocket: requires the panel Origin and a valid token before it talks."""
 

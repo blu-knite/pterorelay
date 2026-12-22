@@ -18,10 +18,16 @@ from utils import panel_api as m_panel
 from utils import state as m_state
 from utils import text as m_text
 from utils import uptime as m_uptime
+from config_helpers import temp_config
 import asyncio
 import discord
 
 ACTOR = DiscordActor("10", "20", "30")
+
+
+from config_helpers import install_default_config
+
+install_default_config()
 
 
 class ConfigTests(unittest.TestCase):
@@ -43,7 +49,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(m_config, "CONFIG_FILE", str(path)):
                 config = m_config.load_config()
 
-        self.assertEqual(config, {"status_messages": {}, "uptime_data": {"4cb49f72": {"total_seconds": 5}}})
+        self.assertEqual(config, {"status_messages": {}, "servers": {}, "uptime_data": {"4cb49f72": {"total_seconds": 5}}})
 
     def test_invalid_json_has_clear_error(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -94,18 +100,18 @@ class HelperTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 m_panel.server_uuid("deadbeef")
 
-    def test_server_commands_are_restricted_to_the_exact_configured_channel(self):
-        bindings = {"4cb49f72": [{"discord_guild_id": "10", "command_channel_id": "30"}]}
+    def test_server_access_follows_the_linked_discord_server(self):
+        bindings = {"4cb49f72": [{"discord_guild_id": "10"}]}
 
         def interaction(guild_id, channel_id):
             return SimpleNamespace(guild_id=guild_id, channel_id=channel_id)
 
         with patch.object(m_state, "AGENT_BINDINGS", bindings):
             self.assertTrue(m_access.has_server_access(interaction(10, 30), "4cb49f72"))
-            self.assertFalse(m_access.has_server_access(interaction(10, 31), "4cb49f72"))
+            self.assertTrue(m_access.has_server_access(interaction(10, 31), "4cb49f72"))  # any channel
             self.assertFalse(m_access.has_server_access(interaction(11, 30), "4cb49f72"))
             self.assertFalse(m_access.has_server_access(interaction(10, 30), "deadbeef"))
-            self.assertFalse(m_access.has_server_access(interaction(10, None), "4cb49f72"))
+            self.assertFalse(m_access.has_server_access(interaction(None, None), "4cb49f72"))
 
 
 class AsyncHelperTests(unittest.IsolatedAsyncioTestCase):
@@ -216,44 +222,17 @@ class StatusOverviewTests(unittest.TestCase):
 
 
 class InfoTests(unittest.TestCase):
-    BINDINGS = {
-        "aaaa1111": [{"discord_guild_id": "1", "command_channel_id": "100", "chat_channel_id": "100", "chat_enabled": True, "address": "mc.example.com:25565"}],
-        "bbbb2222": [{"discord_guild_id": "1", "command_channel_id": "200", "chat_channel_id": "200", "chat_enabled": True, "address": None}],
-        "cccc3333": [{"discord_guild_id": "2", "command_channel_id": "300", "chat_channel_id": "300", "chat_enabled": True}],
-        # Relay off: its channel is just the Discord server's default and gives nobody access.
-        "dddd4444": [{"discord_guild_id": "1", "command_channel_id": None, "chat_channel_id": "400", "chat_enabled": False}],
-    }
-
-    def resolve(self, guild_id, channel_id, visible):
-        with patch.object(m_state, "AGENT_BINDINGS", self.BINDINGS):
-            return m_access.info_server_for(guild_id, channel_id, visible)
-
-    def test_command_channel_wins(self):
-        self.assertEqual(self.resolve(1, 200, ["aaaa1111"]), "bbbb2222")
-        self.assertEqual(self.resolve(1, 100, ["aaaa1111", "bbbb2222"]), "aaaa1111")
-
-    def test_unconfigured_command_channel_does_not_count(self):
-        self.assertIsNone(self.resolve(1, 400, ["aaaa1111", "bbbb2222"]))
-
-    def test_command_channel_of_another_discord_server_is_ignored(self):
-        self.assertIsNone(self.resolve(1, 300, ["aaaa1111", "bbbb2222"]))
-
     def test_single_visible_server(self):
-        self.assertEqual(self.resolve(1, 999, ["bbbb2222"]), "bbbb2222")
+        self.assertEqual(m_access.info_server_for(["bbbb2222"]), "bbbb2222")
 
     def test_ambiguous_or_none(self):
-        self.assertIsNone(self.resolve(1, 999, ["aaaa1111", "bbbb2222"]))
-        self.assertIsNone(self.resolve(1, 999, []))
-        self.assertIsNone(self.resolve(None, None, ["aaaa1111", "bbbb2222"]))
+        self.assertIsNone(m_access.info_server_for(["aaaa1111", "bbbb2222"]))
+        self.assertIsNone(m_access.info_server_for([]))
 
-    def test_address_prefers_this_discord_server(self):
-        bindings = {"aaaa1111": [{"discord_guild_id": "2", "address": "other:1"},
-                                 {"discord_guild_id": "1", "address": " play:2 "}]}
-        with patch.object(m_state, "AGENT_BINDINGS", bindings):
-            self.assertEqual(m_access.server_address("aaaa1111", 1), "play:2")
-            self.assertEqual(m_access.server_address("aaaa1111", 3), "other:1")
-        with patch.object(m_state, "AGENT_BINDINGS", self.BINDINGS):
-            self.assertIsNone(m_access.server_address("bbbb2222", 1))
+    def test_address_comes_from_bot_settings(self):
+        with temp_config({"servers": {"aaaa1111": {"address": " play:2 "}}}):
+            self.assertEqual(m_access.server_address("aaaa1111"), "play:2")
+            self.assertIsNone(m_access.server_address("bbbb2222"))
 
     @staticmethod
     def fields(embed):
@@ -297,13 +276,15 @@ if __name__ == "__main__":
 
 class InfoModsTests(unittest.TestCase):
     def test_mods_link_only_for_https(self):
-        bindings = {"aaaa1111": [{"discord_guild_id": "1", "mods_url": "https://www.curseforge.com/minecraft/modpacks/x"}],
-                    "bbbb2222": [{"discord_guild_id": "1", "mods_url": "javascript:alert(1)"}],
-                    "cccc3333": [{"discord_guild_id": "1", "mods_url": "http://example.com/mods"}]}
-        with patch.object(m_state, "AGENT_BINDINGS", bindings):
-            self.assertEqual(m_access.server_mods_url("aaaa1111", 1), "https://www.curseforge.com/minecraft/modpacks/x")
-            self.assertIsNone(m_access.server_mods_url("bbbb2222", 1))
-            self.assertIsNone(m_access.server_mods_url("cccc3333", 1))
+        settings = {"servers": {
+            "aaaa1111": {"mods_url": "https://www.curseforge.com/minecraft/modpacks/x"},
+            "bbbb2222": {"mods_url": "javascript:alert(1)"},
+            "cccc3333": {"mods_url": "http://example.com/mods"},
+        }}
+        with temp_config(settings):
+            self.assertEqual(m_access.server_mods_url("aaaa1111"), "https://www.curseforge.com/minecraft/modpacks/x")
+            self.assertIsNone(m_access.server_mods_url("bbbb2222"))
+            self.assertIsNone(m_access.server_mods_url("cccc3333"))
 
     def test_embed_and_button(self):
         url = "https://modrinth.com/modpack/example"

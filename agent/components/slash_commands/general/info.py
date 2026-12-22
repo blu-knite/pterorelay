@@ -83,13 +83,12 @@ def info_embed(name: str, state: str | None, players: list[str] | None, known: b
 @app_commands.autocomplete(server=m_access.server_autocomplete)
 async def info_cmd(interaction: discord.Interaction, server: str | None = None):
     locale = m_text.interaction_locale(interaction)
-    in_channel = m_access.command_channel_server(interaction.guild_id, interaction.channel_id)
     if server is None:
         visible = sorted(
             ((sid, name) for sid, name in m_access.configured_servers().items() if m_access.has_server_access(interaction, sid)),
             key=lambda item: item[1].lower(),
         )
-        server = m_access.info_server_for(interaction.guild_id, interaction.channel_id, [sid for sid, _ in visible])
+        server = m_access.info_server_for([sid for sid, _ in visible])
         if server is None:
             if not visible:
                 message = f"ℹ️ {m_text.tr(interaction, 'info.no_servers')}"
@@ -98,7 +97,7 @@ async def info_cmd(interaction: discord.Interaction, server: str | None = None):
                 message = f"ℹ️ {m_text.tr(interaction, 'info.pick_server', servers=names + (', …' if len(visible) > 10 else ''))}"
             return await interaction.response.send_message(
                 embed=m_text.simple_embed(message, discord.Color.yellow()), ephemeral=True)
-    if not (m_access.has_server_access(interaction, server) or server == in_channel):
+    if not m_access.has_server_access(interaction, server):
         return await interaction.response.send_message(
             embed=m_text.simple_embed(f"❌ {m_text.tr(interaction, 'access.denied')}", discord.Color.red()), ephemeral=True)
 
@@ -133,8 +132,8 @@ async def info_cmd(interaction: discord.Interaction, server: str | None = None):
     exact = None
     if deferred and state == "running" and interaction.guild_id is not None:
         exact = await m_status.query_server_status(server, m_panel.discord_actor(interaction))
-    mods_url = m_access.server_mods_url(server, interaction.guild_id)
-    embed = info_embed(name, state, players, known, m_access.server_address(server, interaction.guild_id),
+    mods_url = m_access.server_mods_url(server)
+    embed = info_embed(name, state, players, known, m_access.server_address(server),
                        m_uptime.get_current_uptime(m_config.load_config(), server), locale, mods_url, exact=exact)
     view = info_view(mods_url, locale)
     extra = {"view": view} if view is not None else {}

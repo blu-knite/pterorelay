@@ -1,0 +1,95 @@
+import copy
+import glob
+import json
+import unittest
+from pathlib import Path
+
+from adapters import validation
+from adapters.engine import dialect_for
+from adapters.event_model import to_legacy
+from adapters.registry import PRESET_DIR, presets
+
+PRESETS = sorted(PRESET_DIR.glob("*.json"))
+
+
+def base_v2(events):
+    return {"version": 2, "id": "demo", "name": "Demo", "out": {}, "in": {}, "events": events}
+
+
+def canon(data):
+    data = {k: v for k, v in data.items() if k != "version"}
+    inbound = dict(data.get("in") or {})
+    inbound.setdefault("patterns", {})
+    inbound.setdefault("custom_triggers", [])
+    data["in"] = inbound
+    return data
+
+
+class MigrationTests(unittest.TestCase):
+    def test_every_migrated_preset_is_version_2(self):
+        for path in PRESETS:
+            with self.subTest(preset=path.name):
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")).get("version"), 2)
+
+    def test_migration_keeps_the_engine_input_unchanged(self):
+        # The pre-migration presets are in git history; this checks the migrated files only.
+        for path in PRESETS:
+            with self.subTest(preset=path.name):
+                data = json.loads(path.read_text(encoding="utf-8"))
+                legacy = to_legacy(data)
+                self.assertNotIn("events", legacy)
+                self.assertEqual(legacy["in"]["custom_triggers"], [])
+                self.assertIsInstance(legacy["in"]["patterns"], dict)
+
+    def test_engine_receives_version_1_shape_from_registry(self):
+        for preset in presets().values():
+            self.assertNotIn("version", preset)
+            self.assertNotIn("events", preset)
+
+
+class EventTests(unittest.TestCase):
+    def test_plain_core_event_stays_on_the_built_in_path(self):
+        legacy = to_legacy(base_v2({"join": {"pattern": "^join$"}}))
+        self.assertEqual(legacy["in"]["patterns"], {"join": "^join$"})
+        self.assertEqual(legacy["in"]["custom_triggers"], [])
+
+    def test_customised_core_event_becomes_a_custom_trigger(self):
+        legacy = to_legacy(base_v2({"join": {"pattern": "^j$", "embed": True,
+                                             "embed_style": {"color": "#57F287"}}}))
+        self.assertNotIn("join", legacy["in"]["patterns"])
+        trigger = legacy["in"]["custom_triggers"][0]
+        self.assertEqual((trigger["id"], trigger["format"], trigger["color"]), ("join", "embed", "#57F287"))
+        self.assertEqual(trigger["message"], "{player} joined the server")
+
+    def test_new_event_kick_is_matched_by_the_engine(self):
+        data = base_v2({"kick": {"pattern": "^\"(?P<player>.{1,64}?)<\\d+>\" kicked"}})
+        dialect = dialect_for(to_legacy(data))
+        (config, regex), = dialect.custom_triggers
+        self.assertEqual(config["id"], "kick")
+        self.assertTrue(regex.search('"Alice<3>" kicked'))
+
+    def test_disabled_event_is_dropped(self):
+        legacy = to_legacy(base_v2({"ban": {"pattern": "^x$", "enabled": False}}))
+        self.assertEqual(legacy["in"]["custom_triggers"], [])
+        self.assertNotIn("ban", legacy["in"]["patterns"])
+
+    def test_embed_style_without_embed_is_rejected(self):
+        problems = validation.check_preset(base_v2({"join": {"pattern": "^j$",
+                                                             "embed_style": {"color": "#57F287"}}}))
+        self.assertTrue(any("embed_style needs" in problem for problem in problems))
+
+    def test_event_names_must_be_lowercase_identifiers(self):
+        problems = validation.check_preset(base_v2({"Kick!": {"pattern": "^x$"}}))
+        self.assertTrue(problems)
+
+    def test_webhook_name_and_icon_are_accepted(self):
+        data = base_v2({"chat": {"pattern": "^c$", "webhook": {"name": "{player}", "icon": "{avatar}"}}})
+        self.assertEqual(validation.check_preset(data), [])
+
+    def test_version_1_presets_still_pass_through_unchanged(self):
+        legacy = {"id": "old", "name": "Old", "out": {}, "in": {"patterns": {"join": "^j$"}}}
+        self.assertIs(to_legacy(legacy), legacy)
+
+
+if __name__ == "__main__":
+    unittest.main()

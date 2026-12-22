@@ -118,58 +118,10 @@ function channel(int $guildId, string $discordId, string $name = 'channel'): voi
 function integration(array $overrides = []): array
 {
     return [
-        'game_adapter' => 'minecraft-java', 'chat_enabled' => true, 'chat_channel_id' => null, 'command_channel_id' => null,
+        'game_adapter' => 'minecraft-java', 'chat_enabled' => true,
         'event_colors' => null, 'disabled_features' => [], 'adapter_config' => null, ...$overrides,
     ];
 }
-
-test('the owner configures a command channel for this server binding', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild);
-    channel($this->guild, '444444444444444444', 'commands');
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"),
-        integration(['command_channel_id' => '444444444444444444']))->assertNoContent();
-
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('command_channel_id'))
-        ->toBe('444444444444444444');
-});
-
-test('a command channel from another Discord server is refused', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild);
-    $otherGuild = Support::guild(Support::agent(), '999999999999999999');
-    channel($otherGuild, '777777777777777777', 'elsewhere');
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"),
-        integration(['command_channel_id' => '777777777777777777']))->assertUnprocessable();
-});
-
-test('the owner picks the notification channel of their server', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild);
-    channel($this->guild, '444444444444444444', 'status');
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['notification_channel_id' => '444444444444444444']))
-        ->assertNoContent();
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('notification_channel_id'))->toBe('444444444444444444');
-
-    // Clients that do not send the field keep the stored channel; null resets it to the Discord server's default.
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration())->assertNoContent();
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('notification_channel_id'))->toBe('444444444444444444');
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['notification_channel_id' => null]))->assertNoContent();
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('notification_channel_id'))->toBeNull();
-});
-
-test('a notification channel from another Discord server is refused', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild);
-    channel(Support::guild(Support::agent(), '999999999999999999'), '888888888888888888');
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['notification_channel_id' => '888888888888888888']))
-        ->assertUnprocessable();
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('notification_channel_id'))->toBeNull();
-});
 
 test('the owner sees whether the bot of a linked Discord server is online', function (): void {
     [$owner, $server] = $this->generateTestAccount();
@@ -303,27 +255,6 @@ test('linking leaves the relay off for users who may not read or command the con
     expect($binding->game_adapter)->toBeNull()->and((bool) $binding->chat_enabled)->toBeFalse();
 });
 
-test('two servers in one Discord server cannot relay chat into the same channel', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    [, $other] = $this->generateTestAccount();
-    channel($this->guild, '444444444444444444', 'chat-a');
-    channel($this->guild, '555555555555555555', 'chat-b');
-    $taken = Support::bind($other, $this->guild, ['chat_channel_id' => '444444444444444444']);
-    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
-
-    $response = $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_channel_id' => '444444444444444444']))
-        ->assertUnprocessable();
-    expect($response->getContent())->toContain('#chat-a is already used for chat by another server')
-        ->and($response->getContent())->not->toContain($other->name);
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_channel_id' => '555555555555555555']))
-        ->assertNoContent();
-
-    // A server that does not relay chat does not hold its channel.
-    DB::table('ext_pterorelay_server_guild')->where('id', $taken)->update(['chat_enabled' => false]);
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_channel_id' => '444444444444444444']))
-        ->assertNoContent();
-});
-
 test('two servers cannot both relay into the integration channel', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     [, $other] = $this->generateTestAccount();
@@ -367,51 +298,5 @@ test('the owner sees which chat channels other servers use, without their names'
     expect($response->json('bindings.0.used_channels'))->toEqualCanonicalizing(['555555555555555555', '444444444444444444'])
         ->and($response->getContent())->not->toContain($other->name)
         ->and($response->getContent())->not->toContain($third->name);
-});
-
-test('the owner sets the address players connect to', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
-    $address = static fn (): ?string => DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('address');
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false, 'address' => ' play.example.com:25565 ']))
-        ->assertNoContent();
-    expect($address())->toBe('play.example.com:25565')
-        ->and($this->actingAs($owner)->getJson(settingsUrl($server))->json('bindings.0.address'))->toBe('play.example.com:25565');
-
-    // Clients that do not send the field keep the stored address.
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false]))->assertNoContent();
-    expect($address())->toBe('play.example.com:25565');
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false, 'address' => '[2001:db8::1]:7777']))
-        ->assertNoContent();
-    expect($address())->toBe('[2001:db8::1]:7777');
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false, 'address' => '']))->assertNoContent();
-    expect($address())->toBeNull();
-});
-
-test('an invalid server address is refused', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
-
-    foreach (['https://play.example.com', 'play example.com', 'play.example.com:port', '-bad.example.com'] as $invalid) {
-        $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false, 'address' => $invalid]))
-            ->assertUnprocessable();
-    }
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('address'))->toBeNull();
-});
-
-test('the mod download link is saved, must be https and reaches the agent', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild);
-    $url = settingsUrl($server, "/{$binding}/integration");
-
-    $this->actingAs($owner)->putJson($url, integration(['mods_url' => ' https://modrinth.com/modpack/example ']))->assertNoContent();
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('mods_url'))->toBe('https://modrinth.com/modpack/example');
-
-    foreach (['http://example.com/mods', 'javascript:alert(1)', 'not a url'] as $bad) {
-        $this->actingAs($owner)->putJson($url, integration(['mods_url' => $bad]))->assertUnprocessable();
-    }
-    $this->actingAs($owner)->putJson($url, integration(['mods_url' => '']))->assertNoContent();
-    expect(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('mods_url'))->toBeNull();
 });
 

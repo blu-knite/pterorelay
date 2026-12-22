@@ -17,8 +17,10 @@ import regex
 from jsonschema import Draft202012Validator
 
 from adapters.engine import MAX_PATTERN_LENGTH, pattern_sources
+from adapters.event_model import is_v2, to_legacy
 
 SCHEMA_PATH = Path(__file__).with_name("preset.schema.json")
+SCHEMA_V2_PATH = Path(__file__).with_name("preset.v2.schema.json")
 PATTERN_KINDS = ("chat", "broadcast", "join", "leave", "advancement", "death", "server_ready", "server_stop")
 KNOWN_TOKENS = {"player", "message", "rank", "*"}
 PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
@@ -27,6 +29,11 @@ PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 @lru_cache(maxsize=1)
 def _validator() -> Draft202012Validator:
     return Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
+
+
+@lru_cache(maxsize=1)
+def _validator_v2() -> Draft202012Validator:
+    return Draft202012Validator(json.loads(SCHEMA_V2_PATH.read_text(encoding="utf-8")))
 
 
 def _is_regex(text: str) -> bool:
@@ -96,11 +103,16 @@ def _regex_problems(data: dict) -> list[str]:
 def check_preset(data: object) -> list[str]:
     if not isinstance(data, dict):
         return ["preset must be a JSON object"]
+    validator = _validator_v2() if is_v2(data) else _validator()
     problems = [
         f"{'/'.join(map(str, error.path)) or '<root>'}: {error.message}"
-        for error in sorted(_validator().iter_errors(data), key=lambda error: list(error.path))
+        for error in sorted(validator.iter_errors(data), key=lambda error: list(error.path))
     ]
-    problems.extend(_regex_problems(data))
+    if is_v2(data):
+        for name, event in (data.get("events") or {}).items():
+            if isinstance(event, dict) and event.get("embed_style") and not event.get("embed"):
+                problems.append(f"events/{name}: embed_style needs \"embed\": true")
+    problems.extend(_regex_problems(to_legacy(data)))
     return problems
 
 

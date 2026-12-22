@@ -1,7 +1,10 @@
 {
+  "version": 2,
   "id": "rust",
   "name": "Rust",
   "order": 40,
+  "notes": "On Pterodactyl the Rust console shows the server's RCON stream, which includes chat, joins and leaves.",
+  "status": "likely",
   "match": {
     "eggs": [
       "rust"
@@ -18,15 +21,23 @@
     "strip": ";"
   },
   "in": {
-    "strip_ansi": true,
-    "patterns": {
-      "chat": "^\\[CHAT\\] (?P<player>.{1,64}?)\\[\\d+\\] : (?P<message>.+)$",
-      "join": "^\\S+/\\d+/(?P<player>.{1,64}) joined \\[",
-      "leave": "^\\S+/\\d+/(?P<player>.{1,64}) disconnecting:",
-      "server_ready": "Server startup complete",
-      "broadcast": "[CHAT] SERVER : {message}"
-    }
+    "strip_ansi": true
   },
-  "status": "likely",
-  "notes": "On Pterodactyl the Rust console shows the server's RCON stream, which includes chat, joins and leaves."
+  "events": {
+    "chat": {
+      "pattern": "^\\[CHAT\\] (?P<player>.{1,64}?)\\[\\d+\\] : (?P<message>.+)$"
+    },
+    "join": {
+      "pattern": "^\\S+/\\d+/(?P<player>.{1,64}) joined \\["
+    },
+    "leave": {
+      "pattern": "^\\S+/\\d+/(?P<player>.{1,64}) disconnecting:"
+    },
+    "server_ready": {
+      "pattern": "Server startup complete"
+    },
+    "broadcast": {
+      "pattern": "[CHAT] SERVER : {message}"
+    }
+  }
 }

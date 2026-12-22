@@ -138,8 +138,8 @@ test('config includes the address players connect to', function (): void {
 
     $servers = collect(agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json('servers'))->keyBy('uuid');
 
-    expect($servers[$this->server->uuid]['address'])->toBe('play.example.com:25565')
-        ->and($servers[$other->uuid]['address'])->toBeNull();
+    expect($servers[$this->server->uuid]['legacy_address'])->toBe('play.example.com:25565')
+        ->and($servers[$other->uuid]['legacy_address'])->toBeNull();
 });
 
 test('chat sends the broadcast command and audits it', function (): void {
@@ -188,22 +188,31 @@ test('chat relay does not depend on Discord role data', function (): void {
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/chat", chatBody())->assertNoContent();
 });
 
-test('console commands require the exact configured command channel', function (): void {
-    Support::bind($this->server, $this->guild, ['command_channel_id' => '444444444444444444']);
+test('console commands work from any channel of a linked Discord server', function (): void {
+    Support::bind($this->server, $this->guild);
     $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222',
         'channel_id' => '999999999999999999', 'command' => 'list'];
 
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", $body)->assertForbidden();
+    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", $body)->assertSuccessful();
     agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands",
-        [...$body, 'channel_id' => '444444444444444444'])->assertSuccessful();
-    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands",
-        [...$body, 'channel_id' => '444444444444444444', 'command' => "list\nop x"])->assertUnprocessable();
+        [...$body, 'command' => "list\nop x"])->assertUnprocessable();
 
     expect($this->sent)->toBe(['list']);
 });
 
+test('console commands from a Discord server the game server is not linked to are refused', function (): void {
+    $otherGuild = Support::guild(Support::agent(), '999999999999999999');
+    Support::bind($this->server, $otherGuild);
+    $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222',
+        'channel_id' => '999999999999999999', 'command' => 'list'];
+
+    agentCall($this, $this->agent, 'POST', "/pterorelay-agent/servers/{$this->server->uuid}/commands", $body)->assertForbidden();
+
+    expect($this->sent)->toBe([]);
+});
+
 test('the agent can never command its own server', function (): void {
-    Support::bind($this->server, $this->guild, ['command_channel_id' => '444444444444444444']);
+    Support::bind($this->server, $this->guild);
     $this->agent->forceFill(['server_uuid' => $this->server->uuid])->save();
     $body = ['guild_id' => '111111111111111111', 'discord_user_id' => '222222222222222222', 'channel_id' => '444444444444444444', 'command' => 'list'];
 
@@ -330,5 +339,5 @@ test('config hands the mod download link to the agent', function (): void {
 
     $servers = agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json('servers');
 
-    expect($servers[0]['mods_url'])->toBe('https://modrinth.com/modpack/example');
+    expect($servers[0]['legacy_mods_url'])->toBe('https://modrinth.com/modpack/example');
 });

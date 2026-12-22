@@ -121,12 +121,6 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     $data = $request->validate([
         'game_adapter' => ['present', 'nullable', 'string', 'regex:/^[a-z0-9][a-z0-9-]{0,39}$/'],
         'chat_enabled' => ['required', 'boolean'],
-        'chat_channel_id' => ['present', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
-        'command_channel_id' => ['present', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
-        'notification_channel_id' => ['sometimes', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
-        // Host name, IPv4 or [IPv6], with an optional port: what players type to connect.
-        'mods_url' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
-        'address' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?)(:\d{1,5})?$/'],
         'event_colors' => ['present', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         'disabled_features' => ['present', 'nullable', 'array', 'max:20'],
@@ -162,28 +156,9 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         422,
         'Unknown game adapter.',
     );
-    abort_if(
-        $data['chat_channel_id'] !== null && !DB::table('ext_pterorelay_discord_channels')
-            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['chat_channel_id'])->exists(),
-        422,
-        'The chat channel does not belong to this Discord server.',
-    );
-    abort_if(
-        $data['command_channel_id'] !== null && !DB::table('ext_pterorelay_discord_channels')
-            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['command_channel_id'])->exists(),
-        422,
-        'The command channel does not belong to this Discord server.',
-    );
-    abort_if(
-        ($data['notification_channel_id'] ?? null) !== null && !DB::table('ext_pterorelay_discord_channels')
-            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['notification_channel_id'])->exists(),
-        422,
-        'The notification channel does not belong to this Discord server.',
-    );
-
     // Every game server relays into its own channel. The other server is not named: it may belong
     // to another customer in the same Discord server. Without any channel the UI warns instead.
-    $resolvedChannel = $data['chat_channel_id'] ?? $binding->integration_channel_id;
+    $resolvedChannel = $binding->integration_channel_id;
     if ((bool) $data['chat_enabled'] && $resolvedChannel !== null
         && in_array((string) $resolvedChannel, $usedChannels((int) $binding->guild_id, $bindingId), true)) {
         $name = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)
@@ -225,16 +200,10 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->update([
         'game_adapter' => $data['game_adapter'],
         'chat_enabled' => $data['chat_enabled'],
-        'chat_channel_id' => $data['chat_channel_id'],
-        'command_channel_id' => $data['command_channel_id'],
         'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
-        // Older clients do not send the field; leave the stored channel alone then.
-        ...(array_key_exists('notification_channel_id', $data) ? ['notification_channel_id' => $data['notification_channel_id']] : []),
-        ...(array_key_exists('address', $data) ? ['address' => trim((string) $data['address']) === '' ? null : trim((string) $data['address'])] : []),
-        ...(array_key_exists('mods_url', $data) ? ['mods_url' => trim((string) $data['mods_url']) === '' ? null : trim((string) $data['mods_url'])] : []),
     ]);
 
     return response()->noContent();
