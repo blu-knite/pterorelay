@@ -5,6 +5,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 
 import bot
+from handlers import client as m_client
+from handlers import console as m_console
+from handlers import game_chat as m_chat
+from utils import access as m_access
+from utils import state as m_state
 from adapters.engine import MAX_CUSTOM_TRIGGERS, dialect_for, parse_line
 from adapters.registry import get_preset
 
@@ -82,30 +87,30 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     async def relay(self, d, lines):
         deliver = AsyncMock()
         with (
-            patch.object(bot, "PLAYER_TRACKERS", {}),
-            patch.object(bot, "deliver_game_event", deliver),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
+            patch.object(m_chat, "deliver_game_event", deliver),
         ):
-            delivered, _ = await bot.relay_console_lines("abcd1234", [fake_binding(d)], lines)
+            delivered, _ = await m_console.relay_console_lines("abcd1234", [fake_binding(d)], lines)
         return delivered, deliver
 
     async def test_identical_messages_within_the_window_are_posted_once(self):
         d = dialect([trigger(pattern="re:^map (.+)$")])
-        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}):
+        with patch.object(m_chat, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(m_chat, "CUSTOM_TRIGGER_LAST_TEXT", {}):
             delivered, _ = await self.relay(d, ["map dust", "map dust", "map aztec"])
         self.assertEqual(delivered, 2)
 
     async def test_identical_message_is_posted_again_after_the_window(self):
         d = dialect([trigger(pattern="re:^map (.+)$")])
-        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}) as seen:
+        with patch.object(m_chat, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(m_chat, "CUSTOM_TRIGGER_LAST_TEXT", {}) as seen:
             await self.relay(d, ["map dust"])
             key = next(iter(seen))
-            seen[key] = (seen[key][0], seen[key][1] - bot.CUSTOM_DEDUPE_SECONDS - 1)
+            seen[key] = (seen[key][0], seen[key][1] - m_chat.CUSTOM_DEDUPE_SECONDS - 1)
             delivered, _ = await self.relay(d, ["map dust"])
         self.assertEqual(delivered, 1)
 
     async def test_cooldown_drops_different_messages_too(self):
         d = dialect([trigger(pattern="re:^map (.+)$", cooldown=60)])
-        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}):
+        with patch.object(m_chat, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(m_chat, "CUSTOM_TRIGGER_LAST_TEXT", {}):
             delivered, _ = await self.relay(d, ["map dust", "map aztec"])
         self.assertEqual(delivered, 1)
 
@@ -119,10 +124,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock())
         channels = {10: self.chat, 20: self.notify}
         self.patches = [
-            patch.object(bot.bot, "get_channel", side_effect=lambda channel_id: channels.get(channel_id)),
-            patch.object(bot, "configured_servers", return_value={"abcd1234": "My Server"}),
-            patch.object(bot, "AGENT_GUILDS", {"g1": {"locale": "en"}}),
-            patch.object(bot, "CHAT_RELAY", self.relay),
+            patch.object(m_client.bot, "get_channel", side_effect=lambda channel_id: channels.get(channel_id)),
+            patch.object(m_access, "configured_servers", return_value={"abcd1234": "My Server"}),
+            patch.object(m_state, "AGENT_GUILDS", {"g1": {"locale": "en"}}),
+            patch.object(m_chat, "CHAT_RELAY", self.relay),
         ]
         for item in self.patches:
             item.start()
@@ -131,7 +136,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def deliver(self, binding_extra=None, **fields):
         d = dialect([trigger(pattern="re:^boss (.+)$", message="{1} on {server}", **fields)])
         event = parse_line(d, "boss Ender")
-        await bot.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
+        await m_chat.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
 
     async def test_embed_goes_to_the_chat_channel_with_the_server_name(self):
         await self.deliver(color="#112233")

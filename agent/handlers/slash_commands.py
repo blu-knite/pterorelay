@@ -1,7 +1,8 @@
 """Loads slash commands from components/slash_commands/<category>/<name>.py.
 
-Each component module defines build(ctx) and returns an app_commands.Command. An optional
-module-level enabled(ctx) -> bool turns a component off without deleting it. A component that
+A component module either defines COMMANDS (a list of app_commands objects, built at import time) or
+build(ctx) (returns one command and gets the context). An optional module-level enabled(ctx) -> bool
+turns a component off without deleting it. A component that
 fails to import or register is logged and skipped; the other components still load.
 """
 from __future__ import annotations
@@ -45,9 +46,13 @@ def load(tree, ctx, logger: logging.Logger | None = None, root: Path = COMPONENT
             if hasattr(module, "enabled") and not module.enabled(ctx):
                 logger.info("Component %s is disabled", label)
                 continue
-            command = module.build(ctx)
-            tree.add_command(command)
-            registered.append(command.name)
+            if hasattr(module, "COMMANDS"):
+                commands = list(module.COMMANDS)  # commands defined at import time (no context needed)
+            else:
+                commands = [module.build(ctx)]  # commands that need the context
+            for command in commands:
+                tree.add_command(command)
+                registered.append(command.name)
         except Exception:
             logger.exception("Component %s failed to load and was skipped", label)
     logger.info("Loaded %d slash component(s): %s", len(registered), ", ".join(registered) or "none")
