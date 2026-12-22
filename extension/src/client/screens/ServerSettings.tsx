@@ -66,7 +66,7 @@ const MODULES: ModuleDef[] = [
 function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, channelValues, onChannel, disabled = false }: {
     module: ModuleDef; enabled: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
-    channels: { discord_id: string; name: string }[];
+    channels: Channel[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
     disabled?: boolean;
 }) {
