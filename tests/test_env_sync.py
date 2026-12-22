@@ -67,7 +67,7 @@ class EnvironmentSyncTests(unittest.TestCase):
 
     def test_config_file_from_env_selects_path_but_is_not_mirrored(self):
         selected = self.root / "persistent" / "agent-config.json"
-        self.env.write_text(f'CONFIG_FILE="{selected}"\\nENABLE_DEBUG_COMMANDS="true"\\n')
+        self.env.write_text(f'CONFIG_FILE="{selected}"\nENABLE_DEBUG_COMMANDS="true"\n')
         result = sync_environment(self.env, process_env={})
         self.assertTrue(selected.exists())
         stored = json.loads(selected.read_text())
