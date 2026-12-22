@@ -337,7 +337,9 @@ function suggestPattern(form: Advanced, line: string, kind: PatternKey, player: 
 
 type ExportedSetup = {
     format: 'pterorelay-game'; version: 1; game: string; overrides: AdapterConfig | null;
-    event_colors: Partial<Record<EventKey, string>> | null; disabled_features: string[];
+    event_colors: Partial<Record<EventKey, string>> | null;
+    event_channels?: Record<string, string> | null;
+    disabled_features: string[];
 };
 
 function testLine(form: Advanced, line: string): string {
@@ -443,6 +445,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setAdapterId(next.id);
         setForm(advancedFrom(next.defaults, setup.overrides ?? null));
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
+        setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
         setDisabled(Array.isArray(setup.disabled_features) ? setup.disabled_features.filter((item): item is string => typeof item === 'string') : []);
         setShowAdvanced(true);
     };
