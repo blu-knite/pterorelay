@@ -12,7 +12,7 @@ from dotenv import dotenv_values
 
 AGENT_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = AGENT_DIR / ".env"
-CONFIG_FILE = Path(os.getenv("CONFIG_FILE", str(AGENT_DIR.parent / "data" / "config.json")))
+CONFIG_FILE = Path(os.getenv("CONFIG_FILE", "config.json"))
 
 # Only application settings belong in the synchronized environment section.
 # CONFIG_FILE is deliberately excluded because it selects the persistence location.
