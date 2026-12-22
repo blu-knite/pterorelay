@@ -83,7 +83,7 @@ def main() -> int:
         print("PANEL_PUBLIC_URL is not set; cannot download the PteroRelay agent.")
         return 0 if (HERE / "bot.py").exists() else 1
     # Downloaded code is executed: never fetch it over plain HTTP unless explicitly allowed.
-    if not panel.startswith("https://") and os.getenv("ALLOW_INSECURE_PANEL", "0") != "1":
+    if not panel.startswith("https://") and os.getenv("ALLOW_INSECURE_PANEL", "0").strip().lower() not in {"1", "true", "yes", "on"}:
         print("PANEL_PUBLIC_URL must use https:// to update the agent (set ALLOW_INSECURE_PANEL=1 to override).")
         return 0 if (HERE / "bot.py").exists() else 1
     if not force and os.getenv("AUTO_UPDATE", "1").strip().lower() in {"0", "false", "no", "off"}:
