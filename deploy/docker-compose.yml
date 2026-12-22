@@ -21,7 +21,7 @@ services:
       ALLOW_INSECURE_PANEL: ${ALLOW_INSECURE_PANEL:-0}
       HEALTH_FILE: ${HEALTH_FILE:-/tmp/ptero-bot-health}
       P_SERVER_UUID: ${P_SERVER_UUID:-}
-      CONFIG_FILE: /data/config.json
+      CONFIG_FILE: ${CONFIG_FILE:-/data/config.json}
     volumes:
       - pterorelay-data:/data
     healthcheck:
