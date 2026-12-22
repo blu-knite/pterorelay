@@ -347,6 +347,12 @@ For a manual agent install, copy `agent/.env.example` to `agent/.env` and edit i
 | `CONSOLE_POLL_SECONDS` | `3` | How often game consoles are polled when no websocket covers them |
 | `AUTO_UPDATE` | `1` | Agent server only: update to the extension version on start |
 | `API_CONCURRENCY` | `5` | Parallel requests to the panel |
+| `RELAY_BOT_IDS` | empty | Comma-separated Discord bot user IDs ignored by game-chat relay |
+| `ENABLE_DEBUG_COMMANDS` | `false` | Enables the temporary `/relaylogs` command (`1`, `true`, `yes`, `on`) |
+| `HEALTH_FILE` | `/tmp/ptero-bot-health` | Health marker file path |
+| `P_SERVER_UUID` | injected | Pterodactyl server UUID; normally supplied by the server environment |
+| `ALLOW_INSECURE_PANEL` | `0` | Allows the updater to download agent code over HTTP; avoid enabling unless necessary |
+| `CONFIG_FILE` | `config.json` | Config file location; selected by the process environment or `.env`, not mirrored into the JSON environment object |
 
 ---
 
