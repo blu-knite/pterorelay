@@ -15,7 +15,7 @@ ENV_FILE = AGENT_DIR / ".env"
 DEFAULT_CONFIG_FILE = "config.json"
 
 # Only application settings belong in the synchronized environment section.
-# CONFIG_FILE is deliberately excluded because it selects the persistence location.
+# CONFIG_FILE selects the persistence location; P_SERVER_UUID is injected per agent server.
 SYNCED_KEYS = (
     "DISCORD_TOKEN",
     "PANEL_PUBLIC_URL",
