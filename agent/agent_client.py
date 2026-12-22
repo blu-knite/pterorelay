@@ -21,13 +21,13 @@ STALE_CONNECTION_ERRORS = (aiohttp.ServerDisconnectedError, aiohttp.ClientOSErro
 class DiscordActor:
     guild_id: str
     user_id: str
-    role_ids: tuple[str, ...]
+    channel_id: str
 
     def payload(self) -> dict[str, object]:
         return {
             "guild_id": self.guild_id,
             "discord_user_id": self.user_id,
-            "role_ids": list(self.role_ids),
+            "channel_id": self.channel_id,
         }
 
 

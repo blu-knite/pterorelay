@@ -83,23 +83,6 @@ final class Support
         ]);
     }
 
-    public static function role(int $guildId, string $discordId, string $name = 'Role'): void
-    {
-        DB::table('ext_pterorelay_discord_roles')->insert([
-            'guild_id' => $guildId, 'discord_id' => $discordId, 'name' => $name,
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
-    }
-
-    /** @param array<string, bool> $permissions */
-    public static function grant(int $bindingId, string $roleId, array $permissions): void
-    {
-        DB::table('ext_pterorelay_role_permissions')->insert([
-            'server_guild_id' => $bindingId, 'discord_role_id' => $roleId,
-            'created_at' => now(), 'updated_at' => now(), ...$permissions,
-        ]);
-    }
-
     /**
      * Headers signed the way agent_client.py signs them.
      *

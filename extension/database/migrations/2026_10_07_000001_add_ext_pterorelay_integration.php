@@ -46,9 +46,18 @@ return new class extends Migration {
     {
         Schema::dropIfExists('ext_pterorelay_discord_channels');
 
-        Schema::table('ext_pterorelay_role_permissions', function (Blueprint $table): void {
-            $table->dropColumn(['can_chat', 'chat_label', 'chat_color']);
-        });
+        // Later forward migrations may drop/recreate the legacy role table without
+        // these integration-era columns. Rollbacks must tolerate that schema state.
+        $roleColumns = array_values(array_filter(
+            ['can_chat', 'chat_label', 'chat_color'],
+            static fn (string $column): bool => Schema::hasColumn('ext_pterorelay_role_permissions', $column),
+        ));
+
+        if ($roleColumns !== []) {
+            Schema::table('ext_pterorelay_role_permissions', function (Blueprint $table) use ($roleColumns): void {
+                $table->dropColumn($roleColumns);
+            });
+        }
 
         Schema::table('ext_pterorelay_server_guild', function (Blueprint $table): void {
             $table->dropColumn(['chat_enabled', 'chat_channel_id', 'event_colors']);

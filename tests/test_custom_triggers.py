@@ -1,15 +1,17 @@
-import json
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
-import bot
+from handlers import client as m_client
+from handlers import console as m_console
+from handlers import game_chat as m_chat
+from utils import access as m_access
+from utils import state as m_state
+from config_helpers import isolate_config, temp_config
 from adapters.engine import MAX_CUSTOM_TRIGGERS, dialect_for, parse_line
-from adapters.registry import get_preset, presets
-from scripts.build_preset_index import PRESET_DIR, _check_overrides, validate
+from adapters.registry import get_preset
 
 
 def dialect(triggers, game="generic"):
@@ -85,30 +87,30 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     async def relay(self, d, lines):
         deliver = AsyncMock()
         with (
-            patch.object(bot, "PLAYER_TRACKERS", {}),
-            patch.object(bot, "deliver_game_event", deliver),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
+            patch.object(m_chat, "deliver_game_event", deliver),
         ):
-            delivered, _ = await bot.relay_console_lines("abcd1234", [fake_binding(d)], lines)
+            delivered, _ = await m_console.relay_console_lines("abcd1234", [fake_binding(d)], lines)
         return delivered, deliver
 
     async def test_identical_messages_within_the_window_are_posted_once(self):
         d = dialect([trigger(pattern="re:^map (.+)$")])
-        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}):
+        with patch.object(m_chat, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(m_chat, "CUSTOM_TRIGGER_LAST_TEXT", {}):
             delivered, _ = await self.relay(d, ["map dust", "map dust", "map aztec"])
         self.assertEqual(delivered, 2)
 
     async def test_identical_message_is_posted_again_after_the_window(self):
         d = dialect([trigger(pattern="re:^map (.+)$")])
-        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}) as seen:
+        with patch.object(m_chat, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(m_chat, "CUSTOM_TRIGGER_LAST_TEXT", {}) as seen:
             await self.relay(d, ["map dust"])
             key = next(iter(seen))
-            seen[key] = (seen[key][0], seen[key][1] - bot.CUSTOM_DEDUPE_SECONDS - 1)
+            seen[key] = (seen[key][0], seen[key][1] - m_chat.CUSTOM_DEDUPE_SECONDS - 1)
             delivered, _ = await self.relay(d, ["map dust"])
         self.assertEqual(delivered, 1)
 
     async def test_cooldown_drops_different_messages_too(self):
         d = dialect([trigger(pattern="re:^map (.+)$", cooldown=60)])
-        with patch.object(bot, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(bot, "CUSTOM_TRIGGER_LAST_TEXT", {}):
+        with patch.object(m_chat, "CUSTOM_TRIGGER_LAST_SENT", {}), patch.object(m_chat, "CUSTOM_TRIGGER_LAST_TEXT", {}):
             delivered, _ = await self.relay(d, ["map dust", "map aztec"])
         self.assertEqual(delivered, 1)
 
@@ -121,11 +123,12 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.notify.send = AsyncMock()
         self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock())
         channels = {10: self.chat, 20: self.notify}
+        isolate_config(self)
         self.patches = [
-            patch.object(bot.bot, "get_channel", side_effect=lambda channel_id: channels.get(channel_id)),
-            patch.object(bot, "configured_servers", return_value={"abcd1234": "My Server"}),
-            patch.object(bot, "AGENT_GUILDS", {"g1": {"locale": "en"}}),
-            patch.object(bot, "CHAT_RELAY", self.relay),
+            patch.object(m_client.bot, "get_channel", side_effect=lambda channel_id: channels.get(channel_id)),
+            patch.object(m_access, "configured_servers", return_value={"abcd1234": "My Server"}),
+            patch.object(m_state, "AGENT_GUILDS", {"g1": {"locale": "en"}}),
+            patch.object(m_chat, "CHAT_RELAY", self.relay),
         ]
         for item in self.patches:
             item.start()
@@ -134,7 +137,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def deliver(self, binding_extra=None, **fields):
         d = dialect([trigger(pattern="re:^boss (.+)$", message="{1} on {server}", **fields)])
         event = parse_line(d, "boss Ender")
-        await bot.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
+        await m_chat.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
 
     async def test_embed_goes_to_the_chat_channel_with_the_server_name(self):
         await self.deliver(color="#112233")
@@ -149,73 +152,15 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         await self.deliver(format="webhook")
         self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server")
 
-    async def test_notification_destination_uses_the_notification_channel(self):
-        await self.deliver(binding_extra={"notification_channel_id": "20"}, destination="notification")
-        self.relay.post_event.assert_awaited_once()
+    async def test_event_channel_setting_routes_the_event(self):
+        with temp_config({"servers": {"abcd1234": {"event_channels": {"T": "20"}}}}):
+            await self.deliver()
         self.assertIs(self.relay.post_event.await_args.args[0], self.notify)
 
-    async def test_notification_destination_falls_back_to_the_chat_channel(self):
-        await self.deliver(destination="notification")
+    async def test_event_without_its_own_channel_uses_the_chat_channel(self):
+        with temp_config({"servers": {"abcd1234": {"event_channels": {"other": "20"}}}}):
+            await self.deliver()
         self.assertIs(self.relay.post_event.await_args.args[0], self.chat)
-
-
-class ValidatorTests(unittest.TestCase):
-    def errors(self, triggers):
-        return _check_overrides({"in": {"custom_triggers": triggers}})
-
-    def good(self, **fields):
-        return {"id": "round-start", "name": "Round", "pattern": "re:Round (\\d+)", "message": "{1}", **fields}
-
-    def test_valid_triggers_pass(self):
-        self.assertEqual(self.errors([self.good(format="webhook", destination="notification", color="#AABBCC", cooldown=5, priority=-3, enabled=True)]), [])
-
-    def test_problems_are_reported(self):
-        cases = {
-            "unknown fields": self.good(colour="#fff"),
-            "used twice": None,
-            "does not compile": self.good(pattern="re:(x"),
-            "single pattern": self.good(pattern="a||b"),
-            "format must be": self.good(format="rich"),
-            "destination must be": self.good(destination="dm"),
-            "color must be": self.good(color="blue"),
-            "cooldown must be": self.good(cooldown=-1),
-            "priority must be": self.good(priority=1.5),
-            "id must be": self.good(id="Bad Id"),
-        }
-        for expected, item in cases.items():
-            triggers = [self.good(), self.good()] if item is None else [item]
-            with self.subTest(expected):
-                self.assertTrue(any(expected in error for error in self.errors(triggers)), self.errors(triggers))
-
-    def test_not_a_list_is_rejected(self):
-        self.assertTrue(self.errors({"id": "x"}))
-
-
-class PackTests(unittest.TestCase):
-    PACK = PRESET_DIR / "counter-strike-round-events.json"
-
-    def test_pack_is_valid(self):
-        self.assertEqual(validate(self.PACK, set(presets())), [])
-
-    def test_pack_renders_the_expected_messages(self):
-        overrides = json.loads(self.PACK.read_text(encoding="utf-8"))["overrides"]
-        d = dialect_for(get_preset("source"), overrides)
-        prefix = "L 12/16/2026 - 18:22:49: "
-        steve = '"Steve<2><STEAM_0:1:1234><TERRORIST>"'
-        expected = {
-            'Started map "de_dust2" (CRC "-123")': ("map-change", "🗺️ Map changed to **de\\_dust2** on {server}"),
-            'World triggered "Round_Start"': ("round-start", "🏁 A new round has started on {server}"),
-            'Team "CT" triggered "CTs_Win" (CT "5") (T "3")': ("ct-win", "🔵 Counter-Terrorists win the round"),
-            'Team "TERRORIST" triggered "Terrorists_Win" (CT "5") (T "4")': ("t-win", "🟠 Terrorists win the round"),
-            f"{steve} triggered \"Planted_The_Bomb\"": ("bomb-planted", "💣 **Steve** planted the bomb"),
-            f"{steve} triggered \"Defused_The_Bomb\"": ("bomb-defused", "🛠️ **Steve** defused the bomb"),
-            'Team "TERRORIST" triggered "Target_Bombed" (CT "5") (T "3")': ("bomb-exploded", "💥 The bomb exploded"),
-        }
-        for line, (trigger_id, message) in expected.items():
-            with self.subTest(trigger_id):
-                event = parse_line(d, prefix + line)
-                self.assertEqual((event.custom_id, event.message), (trigger_id, message))
-        self.assertEqual(parse_line(d, prefix + f'{steve} say "hi"').kind, "chat")
 
 
 if __name__ == "__main__":

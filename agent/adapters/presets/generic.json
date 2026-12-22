@@ -1,8 +1,10 @@
 {
+  "version": 2,
   "id": "generic",
   "name": "Custom (any game)",
   "order": 1000,
   "notes": "Define your own broadcast command and console patterns.",
+  "status": "unverified",
   "out": {
     "template": "say {line}",
     "style": "plain",
@@ -12,8 +14,7 @@
   },
   "in": {
     "strip_ansi": true,
-    "patterns": {},
     "line_prefix": "auto"
   },
-  "status": "unverified"
+  "events": {}
 }

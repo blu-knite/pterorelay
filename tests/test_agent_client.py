@@ -15,8 +15,9 @@ class AgentClientTests(unittest.TestCase):
         self.assertEqual(headers["X-PteroRelay-Signature"], hmac.new(b"secret", message, hashlib.sha256).hexdigest())
 
     def test_actor_serialization_uses_string_ids(self):
-        actor = DiscordActor("1", "2", ("3", "4"))
-        self.assertEqual(actor.payload()["role_ids"], ["3", "4"])
+        actor = DiscordActor("1", "2", "99")
+        self.assertEqual(actor.payload()["channel_id"], "99")
+        self.assertNotIn("role_ids", actor.payload())
 
 
 class FakeResponse:
@@ -65,7 +66,7 @@ class AgentClientRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.client.config(session), {"ok": True})
 
     async def test_actions_that_must_not_repeat_are_not_retried(self):
-        actor = DiscordActor("1", "2", ("3",))
+        actor = DiscordActor("1", "2", "99")
         for call in (
             lambda session: self.client.chat(session, "uuid", ["say hi"], actor),
             lambda session: self.client.power(session, "uuid", "restart", actor),

@@ -1,14 +1,14 @@
 # PteroRelay
 
 Discord integration for **Pterodactyl Panel 2.0**. You can control game servers
-from Discord, give Discord roles access to individual servers, and relay chat and
+from Discord in any channel of a linked Discord server, and relay chat and
 events between Discord and the game in both directions. Chat works for any game
 with a console: no game mods or plugins are needed.
 
 PteroRelay has two parts:
 
-- **The extension** is installed in the panel. It stores Discord servers, role
-  permissions and settings, and authorizes every action.
+- **The extension** is installed in the panel. It stores Discord server/channel
+  bindings and settings, and authorizes every action.
 - **The agent** is the Discord bot. It runs as an ordinary Pterodactyl server on
   one of your nodes, so it needs no extra infrastructure.
 
@@ -104,19 +104,15 @@ If a step fails, the step list shows which one. The manual route is:
      minutes, single use). This stops anyone from attaching a server to a Discord
      community that did not agree to it. The tab walks customers through it, with
      an **Add the bot to your Discord** button that opens the bot's invite link.
-4. In the roles table, give roles **View**, **Power**, **Console**, **Configure**
-   or **Chat**.
-5. Under **Game integration**, choose the game, tick **Relay chat and events** and
-   click **Save integration**. The **Notification channel** there sets where this
-   server's start, stop and crash messages go (default: the Discord server's).
-   Each game server needs its own **Chat channel**: a channel another server of the
-   same Discord server already relays into is marked and cannot be picked. The
-   **Server address** (for example `play.example.com:25565`), the optional **Mod download
-   link** (an https page such as a CurseForge or Modrinth modpack) and **Modpack version** are
-   shown by `/info`. Untick **Show in /info** to hide the version, or tick **Announce version
-   changes** to have the bot post each new version in this server's chat channel, optionally
-   pinging a **Ping role**.
-6. To disconnect a Discord server, click **Unlink** next to its name; its roles and
+4. Under **Game integration**, choose the game, tick **Relay chat and events** and
+   click **Save integration**. Chat goes to the Discord server's integration channel
+   unless you set another one. Each game server still needs its own chat channel: a
+   channel another server of the same Discord server already relays into is marked
+   and cannot be picked.
+5. Server address, mod download link and each event's channel are set in the bot's
+   settings (`/settings`), not in the panel. Commands work from any channel of a Discord
+   server this game server is linked to; Discord permissions decide who may use them.
+6. To disconnect a Discord server, click **Unlink** next to its name; its binding and
    settings for this game server are deleted.
 
 In Discord, `/server manage` now shows the server. Messages in the chat channel go
@@ -133,23 +129,13 @@ On every start the agent compares its version with the extension's and, if they
 differ, downloads the matching agent from the panel. To pin a version, set
 **Auto update** to `0` in the agent server's **Startup** tab.
 
-To be told about new releases, set **GitHub repository** (`owner/name`) under
-**Admin → Extensions → PteroRelay Discord → Settings**. **Admin → PteroRelay** then
-shows a banner when a newer release exists. The same setting points the community
-preset library at the repository.
+Agent self-updates are handled by the panel's bundled agent version endpoint; no GitHub
+repository setting or release checker is required.
 
 ## Checking the setup
 
-**Admin → PteroRelay** starts with a **Setup checklist**:
-
-- the agent is connected and on the same version as the extension;
-- the Discord bot and its Message Content intent, with an invite link carrying the
-  right permissions;
-- whether the bot has joined a Discord server;
-- the integration channels;
-- whether any server relays game chat.
-
-Under it, **Diagnostics** lists the problems the agent reports with every heartbeat,
+**Admin → PteroRelay** shows the deployed agents and Discord servers. **Diagnostics**
+lists the problems the agent reports with every heartbeat,
 with the affected server and since when, so you don't have to read the agent's log:
 
 - consoles it cannot read;
@@ -166,13 +152,14 @@ when the Message Content intent is off.
 
 - **Server control from Discord:** start, stop, restart, status, uptime, an
   interactive `/server manage` panel and authorized console commands.
-- **Permissions per Discord role and server:** view, power, console, configure
-  and chat. Every action is checked by the panel, and power actions and console
-  commands are audited.
-- **Notifications** in a chosen channel when a server changes state.
+- **Discord-permission command access:** power and console commands work from any
+  channel of a Discord server the game server is linked to. Discord permissions decide
+  who may use them; PteroRelay does not synchronize or authorize Discord roles.
+- **Per-event channels:** each event (chat, joins, deaths, server status, and so on)
+  can post to its own Discord channel.
 - **Two-way game chat through the Wings console.**
-  - Discord messages are sent to the game with a console command, showing the
-    author's role label and colour where the game supports colours.
+  - Discord messages are sent to the game with a console command, using the
+    sender's display name and the selected game's chat format.
   - Game chat is posted in Discord through a webhook under the player's name and
     avatar.
   - Joins, leaves, deaths, advancements, server messages (`say`) and server
@@ -190,22 +177,19 @@ when the Message Content intent is off.
 | `/start`, `/stop`, `/restart` | Power actions |
 | `/status` | State and resource usage of one server; without a server, a list of every linked server with state, players and chat relay |
 | `/uptime` | Recorded uptime |
-| `/info` | Shareable card with a server's state, players, address and mod download button (set in the panel's **Discord** tab) and uptime; without a server it uses the game whose chat channel you are in, or your only visible server. In a server's own chat channel it works for everyone who can read that channel |
+| `/info` | Shareable card with a server's state, players, address and mod download button (set in the bot's settings) and uptime; without a server it uses the game whose chat channel you are in, or your only visible server. In a server's own chat channel it works for everyone who can read that channel |
 | `/console` | Send a console command (requires the **Console** permission) |
 | `/settings` | Link to the server's settings in the panel |
 | `/link` | Create a code that links a panel server to this Discord server (*Manage Server* only) |
 | `/setstatusmsg`, `/removestatusmsg` | Post (or remove) a status embed in this channel that updates every 30 s (*Manage Server* only) |
 
-Each command only shows the servers your Discord roles may view. The bot's own
-status ("Watching 3 servers · 2 online · 5 players") is a total with no server
+Server-specific commands are restricted to the matching guild and configured command
+channel. `/info` can also be used by channel readers when the channel maps to one server.
+The bot's own status ("Watching 3 servers · 2 online · 5 players") is a total with no server
 names, because every Discord server the bot is in can see it.
 
-Modpack version changes can be announced in the server's chat channel (or its
-notification channel), optionally pinging one role; turn this on, and hide the
-version from `/info` if you like, in the panel's **Discord** tab.
-
-Servers are linked, and roles given access, in the panel; the bot has no setup
-commands. To limit the channels where members can use the bot, use Discord's
+Servers are linked in the panel; Discord roles and channel permissions are managed
+entirely in Discord. To limit the channels where members can use the bot, use Discord's
 **Server Settings → Integrations → PteroRelay**.
 
 ---
@@ -227,11 +211,11 @@ Chat only uses the Wings console:
     panel every `CONSOLE_POLL_SECONDS` (3 by default) until the websocket is back.
     `CONSOLE_MODE` switches this off or makes polling the only method.
 
-### Presets
+### Built-in game adapters
 
 | Game | Discord → game | Game → Discord | Status |
 | --- | --- | --- | --- |
-| Minecraft: Java (Vanilla, Paper, Fabric, Forge, NeoForge, 26.3+) | `tellraw` with role colours | chat, `say`, join/leave, deaths, advancements, start/stop | verified |
+| Minecraft: Java (Vanilla, Paper, Fabric, Forge, NeoForge, 26.3+) | `tellraw` with game-supported colours | chat, `say`, join/leave, deaths, advancements, start/stop | verified |
 | Minecraft: Bedrock (BDS) | `tellraw` with § colours | join/leave, start/stop (BDS does not log chat) | likely |
 | Terraria (vanilla, TShock 6+) | `say` with colour tags | chat, server messages, join/leave | likely |
 | Rust | `say` with rich-text colours | chat, server messages, join/leave | likely |
@@ -246,14 +230,11 @@ console with the line tester, and please report lines that don't match.
 The badges under the chosen game are switches. Click one to turn that feature off
 for the server; turned-off features are greyed out.
 
-### Roles and colours
+### Discord access
 
-- **Chat** in the roles table limits who may talk to the server. If no role is
-  ticked, everyone in the channel can.
-- **In-game label** and **Colour** set how a role appears in the game. By default
-  the member's highest displayed (hoisted) role and Discord colour are used.
-
-![Role permissions with chat, in-game label and colour](docs/screenshots/roles.png)
+Commands are available from every channel of a Discord server the game server is
+linked to. Discord's own permissions determine which members can use them.
+PteroRelay does not read, cache, synchronize, or map Discord roles.
 
 ### Writing patterns
 
@@ -273,7 +254,7 @@ join pattern:       {player} joined the game || {player} connected
 - A pattern starting with `^` or `re:` is a Python regular expression.
 - `auto` as the line prefix removes common timestamps and log levels.
 - Broadcast command variables: `{line}`, `{json}`, `{author}`, `{message}`,
-  `{role}`, `{prefix}`, `{label}`.
+  `{label}`.
 
 <details>
 <summary>Screenshot: advanced console settings with the line tester</summary>
@@ -285,8 +266,8 @@ join pattern:       {player} joined the game || {player} connected
 To check a pattern, paste a console line into **Test a console line**. **Create a
 pattern from this line** turns a sample line into a pattern for you. **Export
 setup** and **Import setup** save and load a game's settings as a JSON file.
-**Browse presets** lists ready-made setups from the community preset library (see
-below).
+The agent supplies built-in game adapters. **Export setup** and **Import setup**
+share configurations as JSON files; the panel does not fetch remote preset libraries.
 
 When no game is chosen yet, the **Game** list preselects the preset that matches
 the server's egg or Docker image (for example a Paper or Forge egg suggests
@@ -331,50 +312,7 @@ formatting. The same message from one trigger within three seconds is posted onc
 
 Check patterns before they go live with `python scripts/test_trigger.py --game source 'console line'`
 (add `--pack setup.json` or `--triggers triggers.json` to load yours). Triggers can be shared as a
-trigger pack: a [community setup](#sharing-a-game-setup) with the list under `overrides.in.custom_triggers`,
-checked by CI like any preset. See `presets/counter-strike-round-events.json` for an example.
-
-### Sharing a game setup
-
-The community preset library is the [`presets/`](presets/) folder of this
-repository. The panel reads `presets/index.json` and the setups through jsDelivr
-(`https://cdn.jsdelivr.net/gh/Skwarc/pterorelay@main/presets/`). The extension setting
-**repository** (`Skwarc/pterorelay` by default) also drives the update check; point it at a fork
-to use your own library. The presets built into the agent (`agent/adapters/presets/`) keep
-working without it.
-
-To add your setup:
-
-1. Configure the game on a real server and check its console lines with **Test a
-   console line**.
-2. Click **Export setup** and save the file as `presets/<game>-<variant>.json`
-   (lowercase letters, digits and dashes).
-3. Add the library fields to the file:
-
-   ```json
-   {
-     "format": "pterorelay-game",
-     "version": 1,
-     "name": "Terraria – TShock 5",
-     "description": "What it changes, which server versions it is for, and known limits.",
-     "author": "your GitHub name",
-     "status": "verified",
-     "game": "terraria",
-     "overrides": { "in": { "patterns": { "chat": "{player}: {message}" } } },
-     "event_colors": null,
-     "disabled_features": []
-   }
-   ```
-
-   `status` is `verified` if you tested it on a real server, `likely` if it is based
-   on documentation or logs posted by others, otherwise `unverified`. `game` must
-   be one of the built-in presets (`generic` for any other game).
-4. Run `python scripts/build_preset_index.py`. It checks every setup (format, game,
-   required fields, patterns that compile) and rewrites `presets/index.json`.
-5. Open a pull request with both files and a few sample console lines the setup
-   matches.
-
----
+trigger pack: a shared JSON game setup with the list under `overrides.in.custom_triggers`. See `agent/adapters/presets/examples/counter-strike-round-events.json` for an example.
 
 ## Alternative: run the agent with Docker
 
@@ -428,12 +366,12 @@ console, to the Wings port of your nodes; no ports are published.
 - The agent talks to the extension over HTTPS. Every request is signed with HMAC
   using the agent's secret and protected against replay.
 - The agent has no Pterodactyl API key. Power actions, console commands and chat
-  go through the extension, which checks the Discord user's roles against the
-  server's permissions.
+  go through the extension, which checks that the Discord server is linked to the
+  game server.
 - The extension serves the agent's code at `/pterorelay-agent/bundle`, which keeps
   the agent and extension versions in step.
 - Discord servers the bot has left (kicked or removed) are kept for 30 days, then
-  deleted together with their links, roles and settings. Deleting a game server
+  deleted together with their links and settings. Deleting a game server
   removes its links too.
 
 ## Development
@@ -483,8 +421,8 @@ a stable `pterorelay-discord.zip` asset. The package contains what the panel's o
 | Path | Contents |
 | --- | --- |
 | `agent/` (`bot.py`, `agent_client.py`, `chat_relay.py`, `wings_console.py`, `i18n.py`, `update_agent.py`, `requirements.txt`) | Agent |
-| `agent/adapters/` | Game chat engine and presets (`agent/adapters/presets/*.json`) |
-| `presets/` | Community preset library (`scripts/build_preset_index.py` writes `index.json`) |
+| `agent/adapters/` | Game chat engine and built-in presets (`agent/adapters/presets/*.json`) |
+| `agent/adapters/presets/examples/*.json` | Optional example setup files for manual JSON import/export |
 | `extension/` | Panel extension: PHP routes and controllers, migrations, React screens |
 | `scripts/` | Release, packaging and agent bundle builders |
 | `tests/` | Agent, adapter and packaging tests |
@@ -507,7 +445,7 @@ agent API or settings within 1.x. See [CHANGELOG.md](CHANGELOG.md).
 
 The panel stores only what it needs to route messages and check permissions:
 
-- Discord server, role and channel **IDs and names**, and which roles may do what;
+- Discord server and channel **IDs and names**, plus each server's command/chat/notification channel bindings;
 - one-time **link codes**, valid for 15 minutes;
 - an **audit log** of actions from Discord: who (Discord user ID), which server, which
   action, and for chat and console commands only a hash and the length, **never the
@@ -517,7 +455,7 @@ The panel stores only what it needs to route messages and check permissions:
 Chat is relayed, not stored. The agent keeps only recorded uptime and the live status
 embeds it updates (`config.json` in the agent server).
 
-Unlinking a Discord server deletes its links and role settings for that server.
+Unlinking a Discord server deletes its binding and channel settings for that server.
 Deleting a game server deletes its links. Discord servers the bot has left are kept
 for 30 days in case it is invited back, then deleted with everything linked to them.
 
@@ -525,22 +463,18 @@ for 30 days in case it is invited back, then deleted with everything linked to t
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
-PteroRelay runs inside the panel, so the panel's PHP must be patched. Admin → PteroRelay
-warns when it runs a PHP release with known critical flaws (currently CVE-2026-109618 and
-CVE-2026-109619: update to 8.2.35, 8.3.36, 8.4.27, 8.5.12 or newer and restart PHP-FPM).
+PteroRelay runs inside the panel, so keep the panel's PHP runtime and dependencies
+patched using your normal panel maintenance process.
 
 
 - Never commit `.env*` files, the bot token or agent secrets.
 - If an agent secret leaks, issue a new one by deploying again with **Move "…"
   here**. Using **Delete** and creating new credentials also works, but loses the
   agent's Discord links.
-- Give **Console** only to trusted roles.
+- Give the command permissions only to trusted Discord members.
 - Never mount the Docker socket into the agent.
 - The panel must be reached over **HTTPS**: the agent installs and updates its code
   from it.
-- A Discord role can only be given **Console** or **Power** by a panel user who has
-  those permissions on the server, and never `@everyone`. The same goes for
-  changing the broadcast command.
 - Treat the agent's secret, and access to the agent server's files, as console
   access to every server with chat enabled. Chat commands are audited and must
   match the configured broadcast command.

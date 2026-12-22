@@ -1,7 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { Button, Input, http, httpErrorToHuman, toast, useCurrentUser } from '@pterodactyl/sdk';
 import { AGENT_EGG_NAME, agentEgg, agentEggFile } from './agentEgg';
-import { inviteUrl } from './SetupChecklist';
 
 type Resource<T> = { object: string; attributes: T };
 type Paginated<T> = { data: Resource<T>[] };
@@ -15,6 +14,17 @@ type TokenCheck = { application_id: string; name: string; bot_name: string; mess
 
 const AGENT_IMAGE = 'ghcr.io/parkervcp/yolks:python_3.11';
 const AGENTS_API = '/api/admin/extensions/pterorelay-discord/agents';
+
+/** Builds the standard Discord bot + slash-command authorization URL. */
+function inviteUrl(applicationId: string, permissions: number): string {
+    const params = new URLSearchParams({
+        client_id: applicationId,
+        permissions: String(permissions),
+        scope: 'bot applications.commands',
+    });
+
+    return `https://discord.com/oauth2/authorize?${params.toString()}`;
+}
 
 function eggUpload(panelUrl: string): FormData {
     const form = new FormData();

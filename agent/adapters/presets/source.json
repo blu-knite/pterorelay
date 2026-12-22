@@ -1,7 +1,10 @@
 {
+  "version": 2,
   "id": "source",
   "name": "Source engine (srcds: CS, TF2, GMod, L4D)",
   "order": 50,
+  "notes": "Needs logging echoed to the console (log on; sv_logecho 1, the default on CS2). Bots are ignored. Garry's Mod chat may not be logged.",
+  "status": "likely",
   "match": {
     "eggs": [
       "counter strike",
@@ -23,7 +26,6 @@
       "games source"
     ]
   },
-  "notes": "Needs logging echoed to the console (log on; sv_logecho 1, the default on CS2). Bots are ignored. Garry's Mod chat may not be logged.",
   "out": {
     "template": "say {line}",
     "style": "plain",
@@ -34,17 +36,24 @@
   "in": {
     "strip_ansi": true,
     "line_prefix": "^(?:L )?\\d{2}/\\d{2}/\\d{4} - \\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?::| -) ",
-    "patterns": {
-      "chat": "^\"(?P<player>.{1,64}?)<\\d+><[^>]*><[^>]*>\" say(?:_team)? \"(?P<message>.*)\"$",
-      "join": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" entered the game$",
-      "leave": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" disconnected",
-      "broadcast": "^\"Console<0><Console><Console>\" say \"(?P<message>.*)\"$"
-    },
     "status": {
       "command": "status",
       "pattern": "re:^players\\s*:\\s*(?P<count>\\d+) (?:humans?|active)",
       "timeout": 3
     }
   },
-  "status": "likely"
+  "events": {
+    "chat": {
+      "pattern": "^\"(?P<player>.{1,64}?)<\\d+><[^>]*><[^>]*>\" say(?:_team)? \"(?P<message>.*)\"$"
+    },
+    "join": {
+      "pattern": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" entered the game$"
+    },
+    "leave": {
+      "pattern": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" disconnected"
+    },
+    "broadcast": {
+      "pattern": "^\"Console<0><Console><Console>\" say \"(?P<message>.*)\"$"
+    }
+  }
 }

@@ -8,12 +8,22 @@ import aiohttp
 from aiohttp import web
 
 import bot
+from handlers import console as m_console
+from handlers import game_chat as m_chat
+from handlers import status as m_status
+from utils import panel_api as m_panel
+from utils import state as m_state
 from adapters.registry import resolve
 from agent_client import AgentClient
 from test_agent_client import FakeSession
 from wings_console import ConsoleStream
 
 ORIGIN = "https://panel.example.com"
+
+
+from config_helpers import install_default_config
+
+install_default_config()
 
 
 class FakeWings:
@@ -199,75 +209,75 @@ class BotStreamingTests(unittest.IsolatedAsyncioTestCase):
         )
         self.deliver = AsyncMock()
         self.patches = [
-            patch.object(bot, "AGENT_CLIENT", self.client),
-            patch.object(bot, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid-1"}),
-            patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding()]}),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot, "CONSOLE_TAILERS", {}),
-            patch.object(bot, "PLAYER_TRACKERS", {}),
-            patch.object(bot, "STATUS_CACHE", {}),
-            patch.object(bot, "CONSOLE_RELAY_TARGETS", {"abcd1234"}),
-            patch.object(bot, "CONSOLE_RELAY_ACTIVE", set()),
-            patch.object(bot, "CONSOLE_RELAY_PROBLEMS", {}),
-            patch.object(bot, "CONSOLE_BATCH_SUPPORTED", True),
-            patch.object(bot, "CONSOLE_STREAMS", {}),
-            patch.object(bot, "CONSOLE_STREAM_BUDGETS", {}),
-            patch.object(bot, "WS_SESSION", None),
-            patch.object(bot, "deliver_game_event", self.deliver),
+            patch.object(m_state, "AGENT_CLIENT", self.client),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid-1"}),
+            patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": [binding()]}),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_console, "CONSOLE_TAILERS", {}),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
+            patch.object(m_status, "STATUS_CACHE", {}),
+            patch.object(m_console, "CONSOLE_RELAY_TARGETS", {"abcd1234"}),
+            patch.object(m_console, "CONSOLE_RELAY_ACTIVE", set()),
+            patch.object(m_console, "CONSOLE_RELAY_PROBLEMS", {}),
+            patch.object(m_console, "CONSOLE_BATCH_SUPPORTED", True),
+            patch.object(m_console, "CONSOLE_STREAMS", {}),
+            patch.object(m_console, "CONSOLE_STREAM_BUDGETS", {}),
+            patch.object(m_console, "WS_SESSION", None),
+            patch.object(m_chat, "deliver_game_event", self.deliver),
         ]
         for item in self.patches:
             item.start()
 
     async def asyncTearDown(self):
-        await bot.stop_console_streams()
+        await m_console.stop_console_streams()
         for item in reversed(self.patches):
             item.stop()
         await self.wings.stop()
 
     async def test_polling_skips_a_live_stream_and_resumes_when_it_drops(self):
-        with patch.object(bot, "CONSOLE_MODE", "auto"):
-            await bot.relay_console_events.coro()  # the stream is still connecting: polled
+        with patch.object(m_console, "CONSOLE_MODE", "auto"):
+            await m_console.relay_console_events.coro()  # the stream is still connecting: polled
             self.assertEqual(self.client.logs_batch.await_count, 1)
-            stream = bot.CONSOLE_STREAMS["abcd1234"]
+            stream = m_console.CONSOLE_STREAMS["abcd1234"]
             stream._min_backoff = stream._max_backoff = 0.05
             await wait_for(lambda: stream.live and self.deliver.await_count == 1)
             self.assertEqual(self.deliver.await_args.args[2].kind, "chat")
-            self.assertIn("abcd1234", bot.CONSOLE_RELAY_ACTIVE)
+            self.assertIn("abcd1234", m_console.CONSOLE_RELAY_ACTIVE)
 
-            await bot.relay_console_events.coro()
+            await m_console.relay_console_events.coro()
             self.assertEqual(self.client.logs_batch.await_count, 1)  # the websocket covers it
 
             await self.wings.drop()
             await wait_for(lambda: not stream.live)
             with self.assertLogs("ptero-bot", level="INFO"):
-                await bot.relay_console_events.coro()
+                await m_console.relay_console_events.coro()
             self.assertEqual(self.client.logs_batch.await_count, 2)
             self.assertEqual(self.deliver.await_count, 1)  # the new polling baseline re-posts nothing
 
     async def test_poll_mode_never_opens_a_websocket(self):
-        with patch.object(bot, "CONSOLE_MODE", "poll"):
-            await bot.relay_console_events.coro()
-            await bot.relay_console_events.coro()
-        self.assertEqual(bot.CONSOLE_STREAMS, {})
+        with patch.object(m_console, "CONSOLE_MODE", "poll"):
+            await m_console.relay_console_events.coro()
+            await m_console.relay_console_events.coro()
+        self.assertEqual(m_console.CONSOLE_STREAMS, {})
         self.client.websocket.assert_not_awaited()
         self.assertEqual(self.client.logs_batch.await_count, 2)
 
     async def test_streams_stop_for_servers_no_longer_relayed(self):
-        with patch.object(bot, "CONSOLE_MODE", "auto"):
-            await bot.relay_console_events.coro()
-            stream = bot.CONSOLE_STREAMS["abcd1234"]
+        with patch.object(m_console, "CONSOLE_MODE", "auto"):
+            await m_console.relay_console_events.coro()
+            stream = m_console.CONSOLE_STREAMS["abcd1234"]
             await wait_for(lambda: stream.live)
-            with patch.object(bot, "AGENT_BINDINGS", {}):
-                await bot.relay_console_events.coro()
-        self.assertEqual(bot.CONSOLE_STREAMS, {})
+            with patch.object(m_state, "AGENT_BINDINGS", {}):
+                await m_console.relay_console_events.coro()
+        self.assertEqual(m_console.CONSOLE_STREAMS, {})
         self.assertFalse(stream.running)
 
     async def test_websocket_mode_never_polls(self):
-        with patch.object(bot, "CONSOLE_MODE", "websocket"):
-            await bot.relay_console_events.coro()
+        with patch.object(m_console, "CONSOLE_MODE", "websocket"):
+            await m_console.relay_console_events.coro()
         self.client.logs_batch.assert_not_awaited()
         self.client.logs.assert_not_awaited()
-        self.assertIn("abcd1234", bot.CONSOLE_STREAMS)
+        self.assertIn("abcd1234", m_console.CONSOLE_STREAMS)
 
 
 if __name__ == "__main__":

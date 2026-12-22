@@ -1,9 +1,7 @@
 <?php
 
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Pterodactyl\Models\Server;
 
@@ -52,50 +50,6 @@ $usedChannels = static function (int $guildId, ?int $exceptBindingId = null): ar
         ->map(static fn (object $row): string => (string) ($row->channel ?? ''))->filter()->unique()->values()->all();
 };
 
-// The community preset library: presets/index.json and its files in a public GitHub repository,
-// served through jsDelivr. The repository is an extension setting; empty means not configured.
-$libraryBase = static function (): string {
-    $repository = \PteroRelay\PteroRelayProvider::repository();
-    abort_if($repository === '', 404, 'The preset library is not configured. An administrator can set its GitHub repository (owner/repository) in the PteroRelay extension settings.');
-
-    return "https://cdn.jsdelivr.net/gh/{$repository}@main/presets/";
-};
-$fetchLibrary = static function (string $url): array {
-    return Cache::remember('pterorelay:library:'.sha1($url), now()->addHour(), static function () use ($url): array {
-        try {
-            $response = Http::timeout(5)->acceptJson()->get($url);
-        } catch (\Throwable) {
-            abort(502, 'The preset library could not be reached. Try again later.');
-        }
-        $data = $response->successful() && strlen($response->body()) <= 262_144 ? $response->json() : null;
-        abort_unless(is_array($data), 502, 'The preset library returned an invalid response.');
-
-        return $data;
-    });
-};
-$libraryIndex = static function () use ($libraryBase, $fetchLibrary): array {
-    $base = $libraryBase();
-    $index = $fetchLibrary($base.'index.json');
-    $presets = [];
-    foreach ((array) ($index['presets'] ?? []) as $entry) {
-        if (!is_array($entry) || !is_string($entry['id'] ?? null) || preg_match('/^[a-z0-9-]{1,64}$/', $entry['id']) !== 1) {
-            continue;
-        }
-        $presets[$entry['id']] = [
-            'id' => $entry['id'],
-            // Only a plain file name next to index.json, never a path or another host.
-            'file' => is_string($entry['file'] ?? null) && preg_match('/^[a-z0-9-]{1,64}\.json$/', $entry['file']) === 1 ? $entry['file'] : "{$entry['id']}.json",
-            'name' => mb_substr((string) ($entry['name'] ?? $entry['id']), 0, 100),
-            'game' => mb_substr((string) ($entry['game'] ?? ''), 0, 40),
-            'description' => mb_substr((string) ($entry['description'] ?? ''), 0, 1000),
-            'author' => mb_substr((string) ($entry['author'] ?? ''), 0, 100),
-            'status' => in_array($entry['status'] ?? null, ['verified', 'likely', 'unverified'], true) ? $entry['status'] : 'unverified',
-        ];
-    }
-
-    return [$base, $presets];
-};
-
 // Invite links for every deployed bot, so customers can add one to their own Discord before /link.
 // Only the bot name and application id leave the panel, never anything else about the agent.
 $invites = static function () use ($decode): array {
@@ -132,8 +86,6 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->agent_online = $lastSeen !== null && $lastSeen->greaterThanOrEqualTo(now()->subSeconds(90));
         $binding->agent_last_seen_at = $iso($binding->agent_last_seen_at);
         $binding->guild_left_at = $iso($binding->guild_left_at);
-        $binding->permissions = DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $binding->id)->get();
-        $binding->available_roles = DB::table('ext_pterorelay_discord_roles')->where('guild_id', $binding->guild_id)->orderByDesc('position')->get();
         $binding->available_channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)->orderBy('position')
             ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
         // Only channel ids, never which server uses them: that may be another customer's.
@@ -143,8 +95,6 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->event_colors = $decode($binding->event_colors);
         $binding->disabled_features = $decode($binding->disabled_features) ?? [];
         $binding->chat_enabled = (bool) $binding->chat_enabled;
-        $binding->show_version = (bool) $binding->show_version;
-        $binding->announce_updates = (bool) $binding->announce_updates;
         // Only a hint for the Game dropdown; nothing is stored until the user saves the integration.
         $binding->suggested_adapter = $binding->game_adapter === null && is_array($binding->adapters)
             ? $suggestAdapter($binding->adapters, $server) : null;
@@ -156,86 +106,6 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         'can_console' => $request->user()->can('control.console', $server),
         'invites' => $invites(),
     ]);
-});
-
-Route::get('/settings/library', function (Request $request, Server $server) use ($libraryIndex) {
-    abort_unless($request->user()->can('ext.pterorelay-discord.view', $server), 403);
-    [, $presets] = $libraryIndex();
-
-    return response()->json(['presets' => array_values(array_map(
-        static fn (array $entry): array => array_diff_key($entry, ['file' => true]),
-        $presets,
-    ))]);
-});
-
-Route::get('/settings/library/{presetId}', function (Request $request, Server $server, string $presetId) use ($libraryIndex, $fetchLibrary) {
-    abort_unless($request->user()->can('ext.pterorelay-discord.view', $server), 403);
-    // Only presets listed in the index can be fetched, so the id never builds an arbitrary URL.
-    [$base, $presets] = $libraryIndex();
-    abort_unless(isset($presets[$presetId]), 404, 'This preset is not in the library.');
-
-    return response()->json($fetchLibrary($base.$presets[$presetId]['file']));
-})->where('presetId', '[a-z0-9-]{1,64}');
-
-Route::put('/settings/{bindingId}/roles', function (Request $request, Server $server, int $bindingId) use ($canPower) {
-    abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
-    $binding = DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->where('server_id', $server->id)->first();
-    abort_if($binding === null, 404);
-    $data = $request->validate([
-        'roles' => ['required', 'array', 'max:100'],
-        'roles.*.role_id' => ['required', 'string', 'max:20'],
-        'roles.*.view' => ['required', 'boolean'],
-        'roles.*.power' => ['required', 'boolean'],
-        'roles.*.console' => ['required', 'boolean'],
-        'roles.*.configure' => ['required', 'boolean'],
-        'roles.*.chat' => ['sometimes', 'boolean'],
-        'roles.*.chat_label' => ['sometimes', 'nullable', 'string', 'max:32'],
-        'roles.*.chat_color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-    ]);
-    $roleIds = collect((array) $data['roles'])->pluck('role_id');
-    abort_if($roleIds->duplicates()->isNotEmpty(), 422, 'Each Discord role may only be configured once.');
-    $knownRoleCount = DB::table('ext_pterorelay_discord_roles')
-        ->where('guild_id', $binding->guild_id)
-        ->whereIn('discord_id', $roleIds)
-        ->count();
-    abort_unless($knownRoleCount === $roleIds->count(), 422, 'One or more Discord roles do not belong to this guild.');
-
-    // Discord roles can only receive powers the user has on this server in Pterodactyl, and never
-    // @everyone (its role id equals the guild id).
-    $everyone = DB::table('ext_pterorelay_guilds')->where('id', $binding->guild_id)->value('discord_id');
-    $current = DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $bindingId)->get()->keyBy('discord_role_id');
-    foreach ($data['roles'] as $role) {
-        $previous = $current->get($role['role_id']);
-        abort_if(($role['console'] || $role['power']) && $role['role_id'] === $everyone, 422, 'Console and Power cannot be given to @everyone.');
-        abort_if(
-            (bool) $role['console'] !== (bool) ($previous->can_console ?? false) && !$request->user()->can('control.console', $server),
-            403,
-            'Changing Console for Discord roles requires the console permission on this server.',
-        );
-        abort_if(
-            (bool) $role['power'] !== (bool) ($previous->can_power ?? false) && !$canPower($request, $server),
-            403,
-            'Changing Power for Discord roles requires the start, stop and restart permissions on this server.',
-        );
-    }
-
-    DB::transaction(function () use ($bindingId, $data): void {
-        DB::table('ext_pterorelay_role_permissions')->where('server_guild_id', $bindingId)->delete();
-        foreach ($data['roles'] as $role) {
-            $label = trim((string) ($role['chat_label'] ?? ''));
-            DB::table('ext_pterorelay_role_permissions')->insert([
-                'server_guild_id' => $bindingId,
-                'discord_role_id' => $role['role_id'],
-                'can_view' => $role['view'], 'can_power' => $role['power'],
-                'can_console' => $role['console'], 'can_configure' => $role['configure'],
-                'can_chat' => $role['chat'] ?? false,
-                'chat_label' => $label === '' ? null : $label,
-                'chat_color' => isset($role['chat_color']) ? strtoupper($role['chat_color']) : null,
-                'created_at' => now(), 'updated_at' => now(),
-            ]);
-        }
-    });
-    return response()->noContent();
 });
 
 Route::put('/settings/{bindingId}/integration', function (Request $request, Server $server, int $bindingId) use ($decode, $usedChannels) {
@@ -251,15 +121,6 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     $data = $request->validate([
         'game_adapter' => ['present', 'nullable', 'string', 'regex:/^[a-z0-9][a-z0-9-]{0,39}$/'],
         'chat_enabled' => ['required', 'boolean'],
-        'chat_channel_id' => ['present', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
-        'notification_channel_id' => ['sometimes', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
-        // Host name, IPv4 or [IPv6], with an optional port: what players type to connect.
-        'mods_url' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
-        'modpack_version' => ['sometimes', 'nullable', 'string', 'max:100', 'not_regex:/[\x00-\x1f\x7f`]/'],
-        'show_version' => ['sometimes', 'boolean'],
-        'announce_updates' => ['sometimes', 'boolean'],
-        'update_role_id' => ['sometimes', 'nullable', 'string', 'regex:/^\d{1,20}$/'],
-        'address' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?)(:\d{1,5})?$/'],
         'event_colors' => ['present', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         'disabled_features' => ['present', 'nullable', 'array', 'max:20'],
@@ -295,34 +156,9 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         422,
         'Unknown game adapter.',
     );
-    abort_if(
-        $data['chat_channel_id'] !== null && !DB::table('ext_pterorelay_discord_channels')
-            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['chat_channel_id'])->exists(),
-        422,
-        'The chat channel does not belong to this Discord server.',
-    );
-    abort_if(
-        ($data['notification_channel_id'] ?? null) !== null && !DB::table('ext_pterorelay_discord_channels')
-            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['notification_channel_id'])->exists(),
-        422,
-        'The notification channel does not belong to this Discord server.',
-    );
-    // The update announcement pings this role; @everyone would ping the whole Discord server.
-    abort_if(
-        ($data['update_role_id'] ?? null) !== null && (string) $data['update_role_id'] === (string) $binding->guild_discord_id,
-        422,
-        'Update announcements cannot ping @everyone. Pick a role or no ping.',
-    );
-    abort_if(
-        ($data['update_role_id'] ?? null) !== null && !DB::table('ext_pterorelay_discord_roles')
-            ->where('guild_id', $binding->guild_id)->where('discord_id', $data['update_role_id'])->exists(),
-        422,
-        'The update ping role does not belong to this Discord server.',
-    );
-
     // Every game server relays into its own channel. The other server is not named: it may belong
     // to another customer in the same Discord server. Without any channel the UI warns instead.
-    $resolvedChannel = $data['chat_channel_id'] ?? $binding->integration_channel_id;
+    $resolvedChannel = $binding->integration_channel_id;
     if ((bool) $data['chat_enabled'] && $resolvedChannel !== null
         && in_array((string) $resolvedChannel, $usedChannels((int) $binding->guild_id, $bindingId), true)) {
         $name = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)
@@ -364,19 +200,10 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->update([
         'game_adapter' => $data['game_adapter'],
         'chat_enabled' => $data['chat_enabled'],
-        'chat_channel_id' => $data['chat_channel_id'],
         'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
-        // Older clients do not send the field; leave the stored channel alone then.
-        ...(array_key_exists('notification_channel_id', $data) ? ['notification_channel_id' => $data['notification_channel_id']] : []),
-        ...(array_key_exists('address', $data) ? ['address' => trim((string) $data['address']) === '' ? null : trim((string) $data['address'])] : []),
-        ...(array_key_exists('mods_url', $data) ? ['mods_url' => trim((string) $data['mods_url']) === '' ? null : trim((string) $data['mods_url'])] : []),
-        ...(array_key_exists('modpack_version', $data) ? ['modpack_version' => trim((string) $data['modpack_version']) === '' ? null : trim((string) $data['modpack_version'])] : []),
-        ...(array_key_exists('show_version', $data) ? ['show_version' => (bool) $data['show_version']] : []),
-        ...(array_key_exists('announce_updates', $data) ? ['announce_updates' => (bool) $data['announce_updates']] : []),
-        ...(array_key_exists('update_role_id', $data) ? ['update_role_id' => $data['update_role_id']] : []),
     ]);
 
     return response()->noContent();
@@ -429,7 +256,7 @@ Route::post('/settings', function (Request $request, Server $server) use ($isAdm
     return response()->json(['id' => $existing->id, 'created' => false]);
 });
 
-// Unlinks a Discord server from this server; its role permissions go with it (FK cascade).
+// Unlinks a Discord server from this game server.
 Route::delete('/settings/{bindingId}', function (Request $request, Server $server, int $bindingId) {
     abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
     $deleted = DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->where('server_id', $server->id)->delete();

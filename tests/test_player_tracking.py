@@ -2,7 +2,13 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import bot
+
+from components.slash_commands.general import info as m_info
+from handlers import console as m_console
+from handlers import game_chat as m_chat
+from handlers import status as m_status
+from utils import panel_api as m_panel
+from utils import state as m_state
 from adapters.console import PlayerTracker
 from adapters.engine import GameEvent
 from i18n import translate
@@ -15,6 +21,11 @@ STATUS = {"current_state": "running", "resources": {
     "cpu_absolute": 1.0, "memory_bytes": 0, "disk_bytes": 0, "network_rx_bytes": 0, "network_tx_bytes": 0}}
 
 
+from config_helpers import install_default_config
+
+install_default_config()
+
+
 def players_field(embed):
     return next(field for field in embed.fields if "Players" in field.name or "Igralci" in field.name)
 
@@ -23,23 +34,23 @@ class TrackerStateTests(unittest.TestCase):
     def test_player_list_is_hidden_while_the_console_is_not_read(self):
         tracker = PlayerTracker()
         tracker.apply(GameEvent("join", "Steve"))
-        bindings = patch.object(bot, "chat_bindings", return_value=[binding()])
-        with bindings, patch.object(bot, "PLAYER_TRACKERS", {"abcd1234": tracker}), patch.object(bot, "CONSOLE_RELAY_ACTIVE", set()):
-            self.assertIsNone(bot.tracked_players("abcd1234"))
-        with bindings, patch.object(bot, "PLAYER_TRACKERS", {"abcd1234": tracker}), patch.object(bot, "CONSOLE_RELAY_ACTIVE", {"abcd1234"}):
-            self.assertIs(bot.tracked_players("abcd1234"), tracker)
+        bindings = patch.object(m_chat, "chat_bindings", return_value=[binding()])
+        with bindings, patch.object(m_console, "PLAYER_TRACKERS", {"abcd1234": tracker}), patch.object(m_console, "CONSOLE_RELAY_ACTIVE", set()):
+            self.assertIsNone(m_console.tracked_players("abcd1234"))
+        with bindings, patch.object(m_console, "PLAYER_TRACKERS", {"abcd1234": tracker}), patch.object(m_console, "CONSOLE_RELAY_ACTIVE", {"abcd1234"}):
+            self.assertIs(m_console.tracked_players("abcd1234"), tracker)
 
     def test_forget_console_clears_every_piece_of_state(self):
         tailers, active, trackers = {"s": object()}, {"s"}, {"s": PlayerTracker()}
-        with patch.object(bot, "CONSOLE_TAILERS", tailers), patch.object(bot, "CONSOLE_RELAY_ACTIVE", active), \
-                patch.object(bot, "PLAYER_TRACKERS", trackers):
-            bot.forget_console("s")
+        with patch.object(m_console, "CONSOLE_TAILERS", tailers), patch.object(m_console, "CONSOLE_RELAY_ACTIVE", active), \
+                patch.object(m_console, "PLAYER_TRACKERS", trackers):
+            m_console.forget_console("s")
         self.assertEqual((tailers, active, trackers), ({}, set(), {}))
 
     def test_backlog_applies_joins_and_leaves_in_order(self):
         tracker = PlayerTracker()
         dialect = resolve("minecraft-java")
-        bot.track_backlog(dialect, [
+        m_console.track_backlog(dialect, [
             "[12:00:00] [Server thread/INFO]: Done (3.2s)! For help, type \"help\"",
             JOIN.format("Steve"), JOIN.format("Alex"), LEAVE.format("Alex"), "[12:00:03] [Server thread/INFO]: <Steve> hi",
         ], tracker)
@@ -53,23 +64,23 @@ class FirstPollTests(unittest.IsolatedAsyncioTestCase):
         deliver = AsyncMock()
         tracker_map, tailers = {}, {}
         with (
-            patch.object(bot, "AGENT_CLIENT", client),
-            patch.object(bot, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot, "CONSOLE_TAILERS", tailers),
-            patch.object(bot, "PLAYER_TRACKERS", tracker_map),
-            patch.object(bot, "STATUS_CACHE", {}),
-            patch.object(bot, "CONSOLE_RELAY_ACTIVE", set()),
-            patch.object(bot, "deliver_game_event", deliver),
+            patch.object(m_state, "AGENT_CLIENT", client),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_console, "CONSOLE_TAILERS", tailers),
+            patch.object(m_console, "PLAYER_TRACKERS", tracker_map),
+            patch.object(m_status, "STATUS_CACHE", {}),
+            patch.object(m_console, "CONSOLE_RELAY_ACTIVE", set()),
+            patch.object(m_chat, "deliver_game_event", deliver),
         ):
-            await bot.relay_server_console("abcd1234", [binding()])
+            await m_console.relay_server_console("abcd1234", [binding()])
         deliver.assert_not_awaited()
         self.assertEqual(tracker_map["abcd1234"].names, ["Steve"])
 
 
 class EmbedTests(unittest.IsolatedAsyncioTestCase):
     def info(self, players, known):
-        return bot.info_embed("My", "running", players, known, None, 0, "en")
+        return m_info.info_embed("My", "running", players, known, None, 0, "en")
 
     def test_info_shows_unknown_instead_of_zero(self):
         self.assertEqual(players_field(self.info([], False)).value, translate("info.players_unknown", "en"))
@@ -84,11 +95,11 @@ class EmbedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_status_shows_unknown_when_nothing_is_known(self):
         with (
-            patch.object(bot, "PLAYER_TRACKERS", {"abcd1234": PlayerTracker()}),
-            patch.object(bot, "CONSOLE_RELAY_ACTIVE", {"abcd1234"}),
-            patch.object(bot, "chat_bindings", return_value=[binding()]),
+            patch.object(m_console, "PLAYER_TRACKERS", {"abcd1234": PlayerTracker()}),
+            patch.object(m_console, "CONSOLE_RELAY_ACTIVE", {"abcd1234"}),
+            patch.object(m_chat, "chat_bindings", return_value=[binding()]),
         ):
-            embed = await bot.build_status_embed("abcd1234", "My", {"uptime_data": {}}, status_data=STATUS)
+            embed = await m_status.build_status_embed("abcd1234", "My", {"uptime_data": {}}, status_data=STATUS)
         field = next(f for f in embed.fields if "(?)" in f.name)
         self.assertEqual(field.value, translate("info.players_unknown", "en"))
 

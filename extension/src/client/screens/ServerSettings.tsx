@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { Button, ServerContentBlock, Spinner, http, httpErrorToHuman, toast, useCurrentServerRequired, useExtensionTranslation } from '@pterodactyl/sdk';
 
-type Permission = {
-    discord_role_id: string; can_view: boolean; can_power: boolean; can_console: boolean; can_configure: boolean;
-    can_chat?: boolean; chat_label?: string | null; chat_color?: string | null;
-};
-type Role = { discord_id: string; name: string; managed: boolean };
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
 type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
@@ -20,26 +15,10 @@ const STATUS_TEXT: Record<PresetStatus, string> = {
 };
 type EventKey = 'join' | 'leave' | 'death' | 'advancement' | 'broadcast' | 'server';
 type Binding = {
-    id: number; guild_name: string; permissions: Permission[]; available_roles: Role[];
+    id: number; guild_name: string;
     available_channels: Channel[]; adapters: Adapter[]; game_adapter: string | null;
     adapter_config: AdapterConfig | null; event_colors: Partial<Record<EventKey, string>> | null;
-    chat_enabled: boolean; chat_channel_id: string | null; integration_channel_id: string | null;
-    /** This server's start/stop channel; null uses the Discord server's notification channel. */
-    notification_channel_id?: string | null;
-    /** The Discord server's notification channel, when the panel reports it. */
-    guild_notification_channel_id?: string | null;
-    /** Where players connect (host or host:port), shown by /info in Discord. */
-    address?: string | null;
-    mods_url?: string | null;
-    modpack_version?: string | null;
-    /** /info shows the modpack version (default on). */
-    show_version?: boolean;
-    /** Changing the modpack version is posted in the chat channel. */
-    announce_updates?: boolean;
-    /** Role pinged by the update announcement; null pings nobody. */
-    update_role_id?: string | null;
-    /** The Discord server's id, which is also its @everyone role id. */
-    discord_id?: string;
+    chat_enabled: boolean; integration_channel_id: string | null;
     /** Chat channels other relaying servers of this Discord server use; ids only. */
     used_channels?: string[];
     disabled_features: string[];
@@ -51,7 +30,6 @@ type Binding = {
     /** Set while the bot is no longer in this Discord server. */
     guild_left_at?: string | null;
 };
-type LibraryEntry = { id: string; name: string; game: string; description: string; author: string; status: PresetStatus };
 type Guild = { id: number; name: string };
 /** Invite link of a deployed bot, for adding it to the customer's own Discord before /link. */
 type Invite = { name: string; url: string };
@@ -65,7 +43,7 @@ const EVENT_DEFAULTS: Record<EventKey, string> = {
 /** Display order of the feature toggles; only features the game supports are shown. */
 const FEATURE_ORDER = ['chat_out', 'colors_out', 'chat_in', 'join_leave', 'death', 'advancements', 'server_messages', 'server_status'];
 const CAPABILITY_LABELS: Record<string, string> = {
-    chat_out: 'Discord → game', chat_in: 'Game → Discord', join_leave: 'Join / leave', death: 'Deaths', colors_out: 'Role colours in-game',
+    chat_out: 'Discord → game', chat_in: 'Game → Discord', join_leave: 'Join / leave', death: 'Deaths', colors_out: 'Game chat colours',
     server_messages: 'Server messages', advancements: 'Advancements', server_status: 'Server start / stop',
 };
 const fieldClass = 'prelay:min-h-10 prelay:w-full prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-foreground';
@@ -142,7 +120,6 @@ export default function ServerSettings() {
         </div>{bindings.map((binding) => <div key={binding.id} className="prelay:grid prelay:gap-4">
             <BotStatusBanner binding={binding} onShowInvite={() => setShowLink(true)} />
             <IntegrationEditor base={base} binding={binding} canConsole={canConsole} onSaved={load} />
-            <RoleEditor base={base} binding={binding} onSaved={load} />
         </div>)}</div>
     </ServerContentBlock>;
 }
@@ -328,16 +305,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [chatEnabled, setChatEnabled] = useState(binding.chat_enabled || (!binding.game_adapter && Boolean(suggested)));
     const [disabled, setDisabled] = useState<string[]>(binding.disabled_features ?? []);
     const toggleFeature = (feature: string) => setDisabled((current) => current.includes(feature) ? current.filter((item) => item !== feature) : [...current, feature]);
-    const [channelId, setChannelId] = useState(binding.chat_channel_id ?? '');
-    const [notificationId, setNotificationId] = useState(binding.notification_channel_id ?? '');
-    const [address, setAddress] = useState(binding.address ?? '');
-    const [modsUrl, setModsUrl] = useState(binding.mods_url ?? '');
-    const [modpackVersion, setModpackVersion] = useState(binding.modpack_version ?? '');
-    const [showVersion, setShowVersion] = useState(binding.show_version ?? true);
-    const [announceUpdates, setAnnounceUpdates] = useState(binding.announce_updates ?? false);
-    const [updateRoleId, setUpdateRoleId] = useState(binding.update_role_id ?? '');
-    // Same order as the roles table; @everyone and bot-managed roles cannot be pinged for updates.
-    const pingRoles = binding.available_roles.filter((role) => !role.managed && role.discord_id !== binding.discord_id && role.name !== '@everyone');
     const [colors, setColors] = useState<Record<EventKey, string>>({ ...EVENT_DEFAULTS, ...(binding.event_colors ?? {}) } as Record<EventKey, string>);
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
     const [showAdvanced, setShowAdvanced] = useState(false);
@@ -346,15 +313,12 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [suggestPlayer, setSuggestPlayer] = useState('');
     const [suggestMessage, setSuggestMessage] = useState('');
     const [saving, setSaving] = useState(false);
-    const [library, setLibrary] = useState<{ open: boolean; entries: LibraryEntry[] | null; error: string | null }>({ open: false, entries: null, error: null });
     const channels = binding.available_channels;
     const defaultChannel = channels.find((channel) => channel.discord_id === binding.integration_channel_id);
-    const chosenChannel = channels.find((channel) => channel.discord_id === (channelId || binding.integration_channel_id));
-    const defaultNotification = channels.find((channel) => channel.discord_id === binding.guild_notification_channel_id);
+    const chosenChannel = defaultChannel;
     // Every game server needs its own chat channel; the panel refuses one another server relays into.
     const usedChannels = binding.used_channels ?? [];
-    const resolvedChannelId = channelId || binding.integration_channel_id;
-    const channelTaken = Boolean(resolvedChannelId) && usedChannels.includes(resolvedChannelId ?? '');
+    const channelTaken = Boolean(binding.integration_channel_id) && usedChannels.includes(binding.integration_channel_id ?? '');
     const takenText = 'This channel is also used by another server; pick one for this server.';
 
     const toggleRelay = () => {
@@ -368,7 +332,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         : !adapter
             ? { tone: 'warn', text: 'Select the game below to start relaying.' }
             : !chosenChannel
-                ? { tone: 'warn', text: 'Select a chat channel below, or ask an administrator to set the integration channel.' }
+                ? { tone: 'warn', text: 'This Discord server has no integration channel yet. Ask an administrator to set one.' }
                 : channelTaken ? { tone: 'warn', text: takenText }
                 : { tone: 'on', text: `Relaying ${adapter.name} chat and events with #${chosenChannel.name}.` };
     const relayChanged = chatEnabled !== binding.chat_enabled || (adapterId || null) !== binding.game_adapter;
@@ -403,7 +367,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         try { await navigator.clipboard.writeText(json); } catch { /* the download is enough */ }
         toast.success('Game setup exported (also copied to the clipboard).');
     };
-    /** Load an exported setup (a file or a library preset) into the form; nothing is saved yet. */
+    /** Load an exported setup file into the form; nothing is saved yet. */
     const applySetup = (setup: Partial<ExportedSetup>) => {
         if (setup.format !== 'pterorelay-game' || setup.version !== 1 || typeof setup.game !== 'string') throw new Error('This is not a PteroRelay game setup file.');
         const next = adapters.find((item) => item.id === setup.game);
@@ -425,38 +389,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             toast.error((error as Error).message);
         }
     };
-    const toggleLibrary = async () => {
-        if (library.open) { setLibrary((current) => ({ ...current, open: false })); return; }
-        setLibrary((current) => ({ ...current, open: true }));
-        if (library.entries) return;
-        try {
-            const { data } = await http.get<{ presets: LibraryEntry[] }>(`${base}/library`);
-            setLibrary({ open: true, entries: data.presets, error: null });
-        } catch (error) {
-            // The panel answers 404 when no library repository is configured.
-            const notConfigured = (error as { response?: { status?: number } }).response?.status === 404;
-            setLibrary({ open: true, entries: null, error: notConfigured
-                ? 'The community preset library is not set up on this panel yet. A panel administrator can enable it in the PteroRelay extension settings. Until then, use Import setup with a file.'
-                : `The preset library could not be loaded: ${httpErrorToHuman(error)}` });
-        }
-    };
-    const choosePreset = async (entry: LibraryEntry) => {
-        let setup: Partial<ExportedSetup>;
-        try {
-            setup = (await http.get<Partial<ExportedSetup>>(`${base}/library/${entry.id}`)).data;
-        } catch (error) {
-            toast.error(httpErrorToHuman(error));
-            return;
-        }
-        try {
-            applySetup(setup);
-            setLibrary((current) => ({ ...current, open: false }));
-            toast.success(`“${entry.name}” loaded. Review it and click Save integration.`);
-        } catch (error) {
-            toast.error((error as Error).message);
-        }
-    };
-    const libraryEntries = (library.entries ?? []).filter((entry) => adapters.some((item) => item.id === entry.game));
     const save = async () => {
         if (saving) return;
         const maxLength = Number(form.max_length);
@@ -471,14 +403,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             await http.put(`${base}/${binding.id}/integration`, {
                 game_adapter: adapterId || null,
                 chat_enabled: chatEnabled && Boolean(adapterId),
-                chat_channel_id: channelId || null,
-                notification_channel_id: notificationId || null,
-                address: address.trim() || null,
-                mods_url: modsUrl.trim() || null,
-                modpack_version: modpackVersion.trim() || null,
-                show_version: showVersion,
-                announce_updates: announceUpdates,
-                update_role_id: announceUpdates ? updateRoleId || null : binding.update_role_id ?? null,
                 event_colors: Object.keys(changedColors).length ? changedColors : null,
                 disabled_features: disabled,
                 // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
@@ -493,7 +417,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         }
     };
     const unlink = async () => {
-        if (saving || !window.confirm(`Unlink ${binding.guild_name}? Its roles and settings for this server are deleted.`)) return;
+        if (saving || !window.confirm(`Unlink ${binding.guild_name} from this server?`)) return;
         setSaving(true);
         try {
             await http.delete(`${base}/${binding.id}`);
@@ -533,55 +457,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     Suggested from the server's {binding.suggested_adapter.source === 'egg' ? 'egg' : 'Docker image'}: {binding.suggested_adapter.value}. Click Save integration to use it.
                 </span>}
             </label>
-            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Chat channel
-                <select className={fieldClass} value={channelId} onChange={(event) => setChannelId(event.target.value)}>
-                    <option value="">{defaultChannel ? `Integration channel (#${defaultChannel.name})` : 'Integration channel (not set)'}{binding.integration_channel_id && usedChannels.includes(binding.integration_channel_id) ? ' (used by another server)' : ''}</option>
-                    {channels.filter((channel) => channel.can_send || channel.discord_id === channelId).map((channel) => {
-                        const used = usedChannels.includes(channel.discord_id);
-                        return <option key={channel.discord_id} value={channel.discord_id} disabled={used && channel.discord_id !== channelId}>
-                            #{channel.name}{used ? ' (used by another server)' : channel.can_webhook ? '' : ' (no webhook permission)'}</option>;
-                    })}
-                </select>
-                {channelTaken && <span className="prelay:text-xs prelay:text-warning">⚠ {takenText}</span>}
-            </label>
-            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Notification channel
-                <select className={fieldClass} value={notificationId} onChange={(event) => setNotificationId(event.target.value)}>
-                    <option value="">{defaultNotification ? `Discord server default (#${defaultNotification.name})` : "Discord server's default"}</option>
-                    {channels.filter((channel) => channel.can_send || channel.discord_id === notificationId).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>#{channel.name}{channel.can_send ? '' : ' (cannot send)'}</option>)}
-                </select>
-                <span className="prelay:text-xs prelay:text-muted-foreground">Where start, stop and crash messages for this server are posted.</span>
-            </label>
-            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Server address
-                <input className={fieldClass} maxLength={255} placeholder="play.example.com" value={address} onChange={(event) => setAddress(event.target.value)} />
-                <span className="prelay:text-xs prelay:text-muted-foreground">Shown by /info in Discord so players know where to connect.</span>
-            </label>
-            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Mod download link
-                <input className={fieldClass} type="url" maxLength={500} placeholder="https://www.curseforge.com/minecraft/modpacks/…" value={modsUrl} onChange={(event) => setModsUrl(event.target.value)} />
-                <span className="prelay:text-xs prelay:text-muted-foreground">Optional. Where players download the mods or modpack (https); /info shows a Download button.</span>
-            </label>
-            <label className="prelay:grid prelay:gap-1 prelay:text-sm">Modpack version
-                <input className={fieldClass} maxLength={100} placeholder="ATM9 0.3.2" value={modpackVersion} onChange={(event) => setModpackVersion(event.target.value)} />
-                <span className="prelay:text-xs prelay:text-muted-foreground">Optional. Shown by /info so players install the matching version.</span>
-            </label>
-            <div className="prelay:grid prelay:gap-2 prelay:text-sm">
-                <label className="prelay:flex prelay:items-center prelay:gap-2">
-                    <input type="checkbox" checked={showVersion} onChange={(event) => setShowVersion(event.target.checked)} />
-                    Show in /info
-                </label>
-                <label className="prelay:grid prelay:gap-1">
-                    <span className="prelay:flex prelay:items-center prelay:gap-2">
-                        <input type="checkbox" checked={announceUpdates} onChange={(event) => setAnnounceUpdates(event.target.checked)} />
-                        Announce version changes
-                    </span>
-                    <span className="prelay:text-xs prelay:text-muted-foreground">When you change the modpack version, the bot posts it in this server's chat channel.</span>
-                </label>
-                {announceUpdates && <label className="prelay:grid prelay:gap-1">Ping role
-                    <select className={fieldClass} value={updateRoleId} onChange={(event) => setUpdateRoleId(event.target.value)}>
-                        <option value="">No ping</option>
-                        {pingRoles.map((role) => <option key={role.discord_id} value={role.discord_id}>{role.name.startsWith('@') ? role.name : `@${role.name}`}</option>)}
-                    </select>
-                </label>}
-            </div>
         </div>
         {adapter && <>
             {adapter.notes && <p className="prelay:text-sm prelay:text-muted-foreground">{adapter.notes}</p>}
@@ -609,7 +484,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             {showAdvanced && <div className="prelay:grid prelay:gap-3">
                 {!canConsole && <p className="prelay:text-sm prelay:text-warning">⚠ The broadcast command settings run on the server console, so changing them requires the console permission on this server.</p>}
                 <fieldset disabled={!canConsole} className="prelay:grid prelay:gap-3 prelay:disabled:opacity-60">
-                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Broadcast command (variables: {'{line} {json} {author} {message} {role} {prefix} {label}'}; empty disables Discord → game)
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Broadcast command (variables: {'{line} {json} {author} {message} {label}'}; empty disables Discord → game)
                     <input className={monoClass} value={form.template} onChange={(event) => setForm({ ...form, template: event.target.value })} />
                 </label>
                 <div className="prelay:grid prelay:gap-3 prelay:md:grid-cols-5">
@@ -672,81 +547,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             <label className="prelay:cursor-pointer prelay:text-sm prelay:underline">Import setup
                 <input type="file" accept="application/json,.json" className="prelay:hidden" onChange={(event) => void importSetup(event)} />
             </label>
-            <button type="button" className="prelay:text-sm prelay:underline" aria-expanded={library.open} onClick={() => void toggleLibrary()}>Browse presets</button>
         </div>
-        {library.open && <div className="prelay:grid prelay:gap-2 prelay:rounded prelay:border prelay:border-border prelay:p-3">
-            <p className="prelay:text-sm prelay:font-medium">Community presets</p>
-            {library.error && <p className="prelay:text-sm prelay:text-muted-foreground">{library.error}</p>}
-            {!library.error && !library.entries && <p className="prelay:text-sm prelay:text-muted-foreground">Loading presets…</p>}
-            {library.entries && libraryEntries.length === 0 && <p className="prelay:text-sm prelay:text-muted-foreground">The library has no presets for the games this agent supports.</p>}
-            {libraryEntries.map((entry) => <div key={entry.id} className="prelay:flex prelay:flex-col prelay:gap-2 prelay:border-t prelay:border-border prelay:pt-2 prelay:first:border-t-0 prelay:first:pt-0 prelay:sm:flex-row prelay:sm:items-start prelay:sm:justify-between">
-                <div className="prelay:grid prelay:gap-1">
-                    <p className="prelay:text-sm">
-                        <span className="prelay:font-medium">{entry.name}</span>
-                        <span className="prelay:text-muted-foreground"> · {adapters.find((item) => item.id === entry.game)?.name ?? entry.game} · </span>
-                        <span className={entry.status === 'verified' ? 'prelay:text-muted-foreground' : 'prelay:text-warning'}>{entry.status}</span>
-                        {entry.author && <span className="prelay:text-muted-foreground"> · by {entry.author}</span>}
-                    </p>
-                    {entry.description && <p className="prelay:text-xs prelay:text-muted-foreground">{entry.description}</p>}
-                </div>
-                <div className="prelay:shrink-0"><Button onClick={() => void choosePreset(entry)}>Use</Button></div>
-            </div>)}
-        </div>}
     </div>;
 }
 
-function RoleEditor({ base, binding, onSaved }: { base: string; binding: Binding; onSaved: () => Promise<void> }) {
-    const { t } = useExtensionTranslation('messages');
-    const existing = new Map(binding.permissions.map((item) => [item.discord_role_id, item]));
-    const [rows, setRows] = useState(() => binding.available_roles.filter((role) => !role.managed).map((role) => {
-        const current = existing.get(role.discord_id);
-        return {
-            role, view: Boolean(current?.can_view), power: Boolean(current?.can_power), console: Boolean(current?.can_console),
-            configure: Boolean(current?.can_configure), chat: Boolean(current?.can_chat),
-            chat_label: current?.chat_label ?? '', chat_color: current?.chat_color ?? '',
-        };
-    }));
-    const [saving, setSaving] = useState(false);
-    const toggle = (index: number, key: 'view' | 'power' | 'console' | 'configure' | 'chat') => setRows((current) => current.map((row, i) => i === index ? { ...row, [key]: !row[key] } : row));
-    const setText = (index: number, key: 'chat_label' | 'chat_color', value: string) => setRows((current) => current.map((row, i) => i === index ? { ...row, [key]: value } : row));
-    const save = async () => {
-        if (saving) return;
-        if (rows.some((row) => row.chat_color && !/^#[0-9A-Fa-f]{6}$/.test(row.chat_color))) {
-            toast.error('Chat colours must look like #RRGGBB.');
-            return;
-        }
-        setSaving(true);
-        try {
-            await http.put(`${base}/${binding.id}/roles`, {
-                roles: rows.map((row) => ({
-                    role_id: row.role.discord_id, view: row.view, power: row.power, console: row.console, configure: row.configure,
-                    chat: row.chat, chat_label: row.chat_label.trim() || null, chat_color: row.chat_color || null,
-                })),
-            });
-            toast.success('Discord role permissions saved.');
-            await onSaved();
-        } catch (error) {
-            toast.error(httpErrorToHuman(error));
-        } finally {
-            setSaving(false);
-        }
-    };
-    return <div className="prelay:overflow-auto prelay:rounded-lg prelay:border prelay:border-border prelay:bg-card prelay:p-6 prelay:text-foreground">
-        <h2 className="prelay:mb-2 prelay:text-lg prelay:font-semibold">{binding.guild_name} · Roles</h2>
-        <p className="prelay:mb-4 prelay:text-sm prelay:text-muted-foreground">Chat: roles allowed to talk to the server (if none are ticked, everyone in the chat channel can). Label and colour replace the role name and colour shown in-game.</p>
-        <table className="prelay:w-full prelay:min-w-xl prelay:text-left"><thead><tr><th className="prelay:py-2">Discord role</th>{['View', 'Power', 'Console', 'Configure', 'Chat'].map((x) => <th className="prelay:px-2 prelay:text-center" key={x}>{x}</th>)}<th className="prelay:px-2">In-game label</th><th className="prelay:px-2">Colour</th></tr></thead>
-            <tbody>{rows.map((row, index) => <tr key={row.role.discord_id} className="prelay:border-t prelay:border-border"><td className="prelay:py-3">{row.role.name.startsWith('@') ? row.role.name : `@${row.role.name}`}</td>{(['view', 'power', 'console', 'configure', 'chat'] as const).map((key) => <td className="prelay:px-2 prelay:text-center" key={key}><input aria-label={`${row.role.name}: ${key}`} type="checkbox" checked={row[key]} onChange={() => toggle(index, key)} /></td>)}
-                <td className="prelay:px-2"><input className={fieldClass} maxLength={32} placeholder={row.role.name} value={row.chat_label} onChange={(event) => setText(index, 'chat_label', event.target.value)} /></td>
-                <td className="prelay:px-2"><div className="prelay:flex prelay:items-center prelay:gap-2">
-                    {row.chat_color ? <>
-                        <input aria-label={`${row.role.name}: colour`} type="color" value={row.chat_color} onChange={(event) => setText(index, 'chat_color', event.target.value.toUpperCase())} />
-                        <button type="button" className="prelay:text-xs prelay:underline" onClick={() => setText(index, 'chat_color', '')}>Reset</button>
-                    </> : <button type="button" title="The role's own Discord colour is used. Click to choose a different colour."
-                        className="prelay:rounded prelay:border prelay:border-dashed prelay:border-border prelay:px-2 prelay:py-1 prelay:text-xs prelay:text-muted-foreground"
-                        onClick={() => setText(index, 'chat_color', '#5865F2')}>Discord colour</button>}
-                </div></td>
-            </tr>)}</tbody>
-        </table>{rows.length === 0 && <p className="prelay:py-4 prelay:text-sm prelay:text-muted-foreground">No assignable Discord roles are available.</p>}
-        <div className="prelay:mt-4"><Button disabled={saving} onClick={() => void save()}>{t('save')}</Button></div>
-    </div>;
-}

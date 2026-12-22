@@ -1,10 +1,9 @@
-"""Discord side of the game chat relay: identities, permissions and webhooks."""
+"""Discord side of the game chat relay: message formatting and webhooks."""
 
 from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
 
 import discord
 
@@ -20,59 +19,6 @@ DEFAULT_EVENT_COLORS = {
 }
 
 
-@dataclass(frozen=True)
-class RoleInfo:
-    id: str
-    name: str
-    position: int
-    color: int
-    hoist: bool
-
-
-def parse_hex(value: object) -> int | None:
-    if isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
-        return int(value[1:], 16)
-    return None
-
-
-def can_chat(role_ids: set[str], mappings: list[dict]) -> bool:
-    """Everyone may chat unless at least one role is explicitly marked for chat."""
-    chat_roles = {str(item.get("discord_role_id")) for item in mappings if item.get("can_chat")}
-    return not chat_roles or bool(chat_roles & role_ids)
-
-
-def chat_identity(roles: list[RoleInfo], mappings: list[dict]) -> tuple[str | None, int | None]:
-    """Role label and colour shown in-game for a Discord member.
-
-    A role with a configured in-game label or colour wins (highest first);
-    otherwise the member's highest hoisted role and Discord display colour are used.
-    """
-    by_id = {str(item.get("discord_role_id")): item for item in mappings}
-    ordered = sorted(roles, key=lambda role: role.position, reverse=True)
-    display_color = next((role.color for role in ordered if role.color), None)
-    for role in ordered:
-        mapping = by_id.get(role.id)
-        if mapping and (mapping.get("chat_label") or mapping.get("chat_color")):
-            label = mapping.get("chat_label") or role.name
-            return label, parse_hex(mapping.get("chat_color")) or role.color or display_color
-    hoisted = next((role for role in ordered if role.hoist), None)
-    return (hoisted.name if hoisted else None), display_color
-
-
-def member_roles(member: discord.abc.User) -> list[RoleInfo]:
-    return [
-        RoleInfo(str(role.id), role.name, role.position, role.color.value, role.hoist)
-        for role in getattr(member, "roles", [])
-        if not role.is_default()
-    ]
-
-
-def chat_role_ids(roles: list[RoleInfo], guild_id: int | str) -> set[str]:
-    """Role IDs that decide chat permission: the member's roles plus @everyone (its ID is the
-    guild ID), so Chat ticked for @everyone lets every member chat."""
-    return {role.id for role in roles} | {str(guild_id)}
-
-
 def discord_message_text(message: discord.Message) -> str:
     """Plain single-line text of a Discord message for the game console."""
     text = CUSTOM_EMOJI_RE.sub(r":\1:", message.clean_content)
@@ -85,6 +31,12 @@ def webhook_username(player: str, rank: str | None = None) -> str:
     name = sanitize(f"[{rank}] {player}" if rank else player, 80)
     name = FORBIDDEN_WEBHOOK_NAMES.sub("•", name).strip()
     return name or "Player"
+
+
+def parse_hex(value: object) -> int | None:
+    if isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+        return int(value[1:], 16)
+    return None
 
 
 def event_color(kind: str, colors: dict | None) -> int:

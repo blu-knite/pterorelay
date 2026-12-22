@@ -35,13 +35,17 @@ def local_version() -> str:
     return path.read_text(encoding="utf-8").strip() if path.exists() else ""
 
 
+# Folders the bundle ships whole; each is replaced on update so removed modules disappear.
+PACKAGES = ("adapters", "handlers", "components", "utils")
+
 def install(bundle: bytes) -> None:
     with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
         for name in archive.namelist():
             if name.startswith(("/", "\\")) or ".." in Path(name).parts:
                 raise ValueError(f"unsafe path in agent bundle: {name}")
         # Packages are replaced as a whole so removed modules and presets disappear.
-        shutil.rmtree(HERE / "adapters", ignore_errors=True)
+        for package in PACKAGES:
+            shutil.rmtree(HERE / package, ignore_errors=True)
         archive.extractall(HERE)
 
 
