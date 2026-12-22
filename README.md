@@ -334,7 +334,7 @@ console, to the Wings port of your nodes; no ports are published.
 
 ## Agent settings
 
-For a manual agent install, copy `agent/.env.example` to `agent/.env` and edit it. At startup, the agent synchronizes the supported settings between that `.env` file and the `environment` object in `CONFIG_FILE` (normally `data/config.json`). Existing process/container variables take precedence over `.env`, and `.env` takes precedence over values already stored in `config.json`. Both files are updated atomically; generated files are restricted to owner read/write permissions. Keep `.env` private and do not commit it. The panel-managed deployment can continue supplying variables through the server startup environment.
+For a manual agent install, copy `agent/.env.example` to `agent/.env` and edit it. At startup, the agent synchronizes the supported settings between that `.env` file and the `environment` object in `CONFIG_FILE` (the Docker deployment uses `/data/config.json`; other installs use their configured path). Existing process/container variables take precedence over `.env`, and `.env` takes precedence over values already stored in `config.json`. Both files are updated atomically; generated files are restricted to owner read/write permissions. Keep `.env` private and do not commit it. The panel-managed deployment can continue supplying variables through the server startup environment.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
