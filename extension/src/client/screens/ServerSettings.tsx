@@ -22,6 +22,8 @@ type Binding = {
     /** Chat channels other relaying servers of this Discord server use; ids only. */
     used_channels?: string[];
     disabled_features: string[];
+    /** Discord channel per module event; a missing event uses the chat channel. */
+    event_channels?: Record<string, string> | null;
     /** Preset matching the server's egg or Docker image, only set while no game is chosen. */
     suggested_adapter?: { id: string; source: 'egg' | 'image'; value: string } | null;
     /** The bot's last heartbeat was within 90 seconds when the page loaded. */
@@ -41,20 +43,33 @@ const EVENT_DEFAULTS: Record<EventKey, string> = {
     join: '#57F287', leave: '#ED4245', death: '#4F545C', advancement: '#FEE75C', broadcast: '#EB459E', server: '#5865F2',
 };
 /** The modules shown as cards. Only modules the game supports are shown; a module's toggle is its feature. */
-type ModuleDef = { feature: string; title: string; description: string; colors: EventKey[] };
+type ModuleDef = {
+    feature: string; title: string; description: string;
+    colors: EventKey[]; channels: { key: string; label: string }[]; note?: string;
+};
 const MODULES: ModuleDef[] = [
-    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.', colors: [] },
-    { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.", colors: [] },
-    { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.', colors: ['join', 'leave'] },
-    { feature: 'death', title: 'Deaths', description: 'Post when a player dies.', colors: ['death'] },
-    { feature: 'advancements', title: 'Advancements', description: 'Post achievements and advancements.', colors: ['advancement'] },
-    { feature: 'server_messages', title: 'Server messages', description: 'Post broadcasts and messages from the server.', colors: ['broadcast'] },
-    { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.', colors: ['server'] },
+    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
+        colors: [], channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
+    { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.",
+        colors: [], channels: [], note: 'Uses the chat channel set under Discord → game.' },
+    { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.',
+        colors: ['join', 'leave'], channels: [{ key: 'join', label: 'Join channel' }, { key: 'leave', label: 'Leave channel' }] },
+    { feature: 'death', title: 'Deaths', description: 'Post when a player dies.',
+        colors: ['death'], channels: [{ key: 'death', label: 'Death channel' }] },
+    { feature: 'advancements', title: 'Advancements', description: 'Post achievements and advancements.',
+        colors: ['advancement'], channels: [{ key: 'advancement', label: 'Advancement channel' }] },
+    { feature: 'server_messages', title: 'Server messages', description: 'Post broadcasts and messages from the server.',
+        colors: ['broadcast'], channels: [{ key: 'broadcast', label: 'Broadcast channel' }] },
+    { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
+        colors: ['server'], channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, onToggle, colors, onColor }: {
+function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, channelValues, onChannel }: {
     module: ModuleDef; enabled: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
+    channels: { discord_id: string; name: string }[];
+    channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
 }) {
+    const hasOptions = module.colors.length > 0 || module.channels.length > 0;
     return (
         <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
             <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
@@ -68,14 +83,28 @@ function ModuleCard({ module, enabled, onToggle, colors, onColor }: {
             <p className="prelay:text-sm prelay:text-muted-foreground">{module.description}</p>
             <details className="prelay:text-sm">
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
-                <div className="prelay:mt-3 prelay:grid prelay:gap-2">
+                <div className="prelay:mt-3 prelay:grid prelay:gap-3">
+                    {module.channels.map(({ key, label }) => {
+                        const value = channelValues[key] ?? '';
+                        const known = channels.some((channel) => channel.discord_id === value);
+                        return (
+                            <label key={key} className="prelay:grid prelay:gap-1">
+                                <span className="prelay:text-muted-foreground">{label}</span>
+                                <select className={fieldClass} value={value} onChange={(event) => onChannel(key, event.target.value)}>
+                                    <option value="">Default (chat channel)</option>
+                                    {value && !known && <option value={value}>Unknown channel {value}</option>}
+                                    {channels.map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                                </select>
+                            </label>
+                        );
+                    })}
                     {module.colors.map((key) => (
                         <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
                             <input type="color" value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
                             {key} colour
                         </label>
                     ))}
-                    {module.colors.length === 0 && <span className="prelay:text-muted-foreground">No other settings for this module.</span>}
+                    {!hasOptions && <span className="prelay:text-muted-foreground">{module.note ?? 'No other settings for this module.'}</span>}
                 </div>
             </details>
         </div>
@@ -342,6 +371,9 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [disabled, setDisabled] = useState<string[]>(binding.disabled_features ?? []);
     const toggleFeature = (feature: string) => setDisabled((current) => current.includes(feature) ? current.filter((item) => item !== feature) : [...current, feature]);
     const [colors, setColors] = useState<Record<EventKey, string>>({ ...EVENT_DEFAULTS, ...(binding.event_colors ?? {}) } as Record<EventKey, string>);
+    const [eventChannels, setEventChannels] = useState<Record<string, string>>(binding.event_channels ?? {});
+    const eventChannelsToSave = Object.keys(eventChannels).some((key) => eventChannels[key])
+        ? Object.fromEntries(Object.entries(eventChannels).filter(([, value]) => value)) : null;
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
     const [showAdvanced, setShowAdvanced] = useState(false);
     const [sample, setSample] = useState('');
@@ -392,7 +424,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
         const setup: ExportedSetup = {
             format: 'pterorelay-game', version: 1, game: adapter.id, overrides: overridesFrom(adapter.defaults, form),
-            event_colors: Object.keys(changedColors).length ? changedColors : null, disabled_features: disabled,
+            event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, disabled_features: disabled,
         };
         const json = JSON.stringify(setup, null, 2);
         const link = document.createElement('a');
@@ -440,6 +472,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 game_adapter: adapterId || null,
                 chat_enabled: chatEnabled && Boolean(adapterId),
                 event_colors: Object.keys(changedColors).length ? changedColors : null,
+                event_channels: eventChannelsToSave,
                 disabled_features: disabled,
                 // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
                 adapter_config: adapter ? overridesFrom(adapter.defaults, form) : adapterId === binding.game_adapter ? binding.adapter_config : null,
@@ -501,7 +534,9 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 {MODULES.filter((module) => adapter.capabilities.includes(module.feature)).map((module) => (
                     <ModuleCard key={module.feature} module={module} enabled={!disabled.includes(module.feature)}
                         onToggle={() => toggleFeature(module.feature)} colors={colors}
-                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))} />
+                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))}
+                        channels={channels} channelValues={eventChannels}
+                        onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))} />
                 ))}
             </div>
         </>}

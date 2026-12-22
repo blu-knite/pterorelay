@@ -1,3 +1,4 @@
+import config_helpers  # noqa: F401 (keeps the repo's .env and config.json untouched)
 import json
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,12 @@ class EventChannelTests(unittest.TestCase):
         with temp_config({}):
             self.assertEqual(m_channels.event_channel_id("s1", "death", {"chat_channel_id": 10}), "10")
             self.assertIsNone(m_channels.event_channel_id("s1", "death", {}))
+
+    def test_a_channel_set_in_the_panel_wins_over_the_local_setting_and_the_default(self):
+        binding = {"chat_channel_id": "10", "event_channels": {"join": "55"}}
+        with temp_config({"servers": {"s1": {"event_channels": {"join": "20"}}}}):
+            self.assertEqual(m_channels.event_channel_id("s1", "join", binding), "55")
+            self.assertEqual(m_channels.event_channel_id("s1", "leave", binding), "10")
 
     def test_status_messages_use_the_panel_value_when_it_is_sent(self):
         with temp_config({}):

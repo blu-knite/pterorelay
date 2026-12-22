@@ -1,5 +1,10 @@
 """Test helper: a temporary config.json, so tests never touch the real one."""
 
+import os
+
+# Importing bot.py syncs the agent's .env and config.json. Tests must not rewrite files in the repo.
+os.environ.setdefault("PTERORELAY_SKIP_ENV_SYNC", "1")
+
 import json
 import tempfile
 from contextlib import contextmanager

@@ -1,3 +1,4 @@
+import config_helpers  # noqa: F401 (keeps the repo's .env and config.json untouched)
 import asyncio
 import json
 import unittest
