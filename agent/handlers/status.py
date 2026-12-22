@@ -17,6 +17,7 @@ from utils import config_store as m_config
 from utils import panel_api as m_panel
 from utils import uptime as m_uptime
 from utils import access as m_access
+from utils import channels as m_channels
 from utils import text as m_text
 from handlers import client as m_client
 from handlers import game_chat as m_chat
@@ -126,7 +127,7 @@ async def build_status_embed(
         embed.add_field(name=f"🌐 {translate('status.network', locale)}", value=f"{rx:.0f} / {tx:.0f} KB", inline=True)
         embed.add_field(name=f"⏱️ {translate('status.uptime', locale)}", value=m_uptime.format_uptime(uptime_secs), inline=True)
         relays = m_chat.chat_bindings(server_id)
-        chat_channel = relays[0]["chat_channel_id"] if relays else None
+        chat_channel = m_channels.event_channel_id(server_id, m_channels.CHAT_EVENT, relays[0]) if relays else None
         relay_active = server_id in m_console.CONSOLE_RELAY_ACTIVE
         relay_state = translate("status.connected" if relay_active else "status.disconnected", locale)
         embed.add_field(
@@ -225,12 +226,7 @@ async def notify_state_transition(server_id: str, old_state: str, new_state: str
     name = m_access.configured_servers().get(server_id, server_id)
     for binding in m_state.AGENT_BINDINGS.get(server_id, []):
         guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id"))) or {}
-        # The panel resolves the server's own channel and falls back to the Discord server's;
-        # panels from before per-server channels do not send the field at all.
-        if "notification_channel_id" in binding:
-            channel_id = binding["notification_channel_id"]
-        else:
-            channel_id = guild.get("notification_channel_id")
+        channel_id = m_channels.event_channel_id(server_id, m_channels.STATUS_EVENT, binding)
         channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
         if isinstance(channel, discord.TextChannel):
             try:

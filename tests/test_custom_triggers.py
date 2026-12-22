@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
-import bot
 from handlers import client as m_client
 from handlers import console as m_console
 from handlers import game_chat as m_chat
 from utils import access as m_access
 from utils import state as m_state
+from config_helpers import isolate_config, temp_config
 from adapters.engine import MAX_CUSTOM_TRIGGERS, dialect_for, parse_line
 from adapters.registry import get_preset
 
@@ -123,6 +123,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.notify.send = AsyncMock()
         self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock())
         channels = {10: self.chat, 20: self.notify}
+        isolate_config(self)
         self.patches = [
             patch.object(m_client.bot, "get_channel", side_effect=lambda channel_id: channels.get(channel_id)),
             patch.object(m_access, "configured_servers", return_value={"abcd1234": "My Server"}),
@@ -151,13 +152,14 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         await self.deliver(format="webhook")
         self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server")
 
-    async def test_notification_destination_uses_the_notification_channel(self):
-        await self.deliver(binding_extra={"notification_channel_id": "20"}, destination="notification")
-        self.relay.post_event.assert_awaited_once()
+    async def test_event_channel_setting_routes_the_event(self):
+        with temp_config({"servers": {"abcd1234": {"event_channels": {"T": "20"}}}}):
+            await self.deliver()
         self.assertIs(self.relay.post_event.await_args.args[0], self.notify)
 
-    async def test_notification_destination_falls_back_to_the_chat_channel(self):
-        await self.deliver(destination="notification")
+    async def test_event_without_its_own_channel_uses_the_chat_channel(self):
+        with temp_config({"servers": {"abcd1234": {"event_channels": {"other": "20"}}}}):
+            await self.deliver()
         self.assertIs(self.relay.post_event.await_args.args[0], self.chat)
 
 

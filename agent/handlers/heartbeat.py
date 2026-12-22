@@ -15,6 +15,8 @@ from adapters.registry import resolve as resolve_adapter
 from utils import state as m_state
 from utils import panel_api as m_panel
 from utils import access as m_access
+from utils import channels as m_channels
+from utils import config_store as m_config
 from handlers import client as m_client
 from handlers import game_chat as m_chat
 from handlers import console as m_console
@@ -100,14 +102,15 @@ def collect_diagnostics() -> dict:
             if not binding.get("chat_enabled"):
                 continue
             guild = binding.get("discord_guild_id")
-            if not binding.get("chat_channel_id"):
+            chat_channel = m_channels.event_channel_id(server_id, m_channels.CHAT_EVENT, binding)
+            if not chat_channel:
                 add("setup", server_id, "Chat is enabled but no chat channel or integration channel is set.", guild)
                 continue
             if binding.get("dialect") is None:
                 add("setup", server_id, "Chat is enabled but no game is selected.", guild)
-            channel = m_client.bot.get_channel(int(binding["chat_channel_id"]))
+            channel = m_client.bot.get_channel(int(chat_channel))
             if not isinstance(channel, discord.TextChannel):
-                add("channel", server_id, f"The chat channel {binding['chat_channel_id']} does not exist or the bot cannot see it.", guild)
+                add("channel", server_id, f"The chat channel {chat_channel} does not exist or the bot cannot see it.", guild)
                 continue
             permissions = channel.permissions_for(channel.guild.me)
             if not (permissions.view_channel and permissions.send_messages):
@@ -169,6 +172,7 @@ async def sync_agent_heartbeat():
         m_state.AGENT_BINDINGS = dict(bindings)
         m_state.AGENT_SERVER_UUIDS = uuids
         m_state.AGENT_SERVER_NAMES = names
+        await m_config.import_legacy_settings(bindings)
         if HEARTBEAT_FAILURES:
             logger.info("PteroRelay agent heartbeat recovered after %d failed attempt(s)", HEARTBEAT_FAILURES)
         HEARTBEAT_FAILURES = 0

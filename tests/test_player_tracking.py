@@ -21,6 +21,11 @@ STATUS = {"current_state": "running", "resources": {
     "cpu_absolute": 1.0, "memory_bytes": 0, "disk_bytes": 0, "network_rx_bytes": 0, "network_tx_bytes": 0}}
 
 
+from config_helpers import install_default_config
+
+install_default_config()
+
+
 def players_field(embed):
     return next(field for field in embed.fields if "Players" in field.name or "Igralci" in field.name)
 

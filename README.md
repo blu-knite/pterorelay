@@ -1,7 +1,7 @@
 # PteroRelay
 
 Discord integration for **Pterodactyl Panel 2.0**. You can control game servers
-from Discord in a configured command channel, and relay chat and
+from Discord in any channel of a linked Discord server, and relay chat and
 events between Discord and the game in both directions. Chat works for any game
 with a console: no game mods or plugins are needed.
 
@@ -104,16 +104,14 @@ If a step fails, the step list shows which one. The manual route is:
      minutes, single use). This stops anyone from attaching a server to a Discord
      community that did not agree to it. The tab walks customers through it, with
      an **Add the bot to your Discord** button that opens the bot's invite link.
-4. Set the **Command channel** for this game server. Only commands in that Discord
-   channel are accepted; use Discord channel permissions to control who can see and
-   use it. Leave it unset to disable server commands.
-5. Under **Game integration**, choose the game, tick **Relay chat and events** and
-   click **Save integration**. The **Notification channel** there sets where this
-   server's start, stop and crash messages go (default: the Discord server's).
-   Each game server needs its own **Chat channel**: a channel another server of the
-   same Discord server already relays into is marked and cannot be picked. The
-   **Server address** (for example `play.example.com:25565`) and optional **Mod download
-   link** (an https page such as a CurseForge or Modrinth page) are shown by `/info`.
+4. Under **Game integration**, choose the game, tick **Relay chat and events** and
+   click **Save integration**. Chat goes to the Discord server's integration channel
+   unless you set another one. Each game server still needs its own chat channel: a
+   channel another server of the same Discord server already relays into is marked
+   and cannot be picked.
+5. Server address, mod download link and each event's channel are set in the bot's
+   settings (`/settings`), not in the panel. Commands work from any channel of a Discord
+   server this game server is linked to; Discord permissions decide who may use them.
 6. To disconnect a Discord server, click **Unlink** next to its name; its binding and
    settings for this game server are deleted.
 
@@ -154,10 +152,11 @@ when the Message Content intent is off.
 
 - **Server control from Discord:** start, stop, restart, status, uptime, an
   interactive `/server manage` panel and authorized console commands.
-- **Channel-based command access:** power and console commands are accepted only in
-  each server's configured Discord command channel. Discord manages membership and
-  channel visibility; PteroRelay does not synchronize or authorize Discord roles.
-- **Notifications** in a chosen channel when a server changes state.
+- **Discord-permission command access:** power and console commands work from any
+  channel of a Discord server the game server is linked to. Discord permissions decide
+  who may use them; PteroRelay does not synchronize or authorize Discord roles.
+- **Per-event channels:** each event (chat, joins, deaths, server status, and so on)
+  can post to its own Discord channel.
 - **Two-way game chat through the Wings console.**
   - Discord messages are sent to the game with a console command, using the
     sender's display name and the selected game's chat format.
@@ -178,7 +177,7 @@ when the Message Content intent is off.
 | `/start`, `/stop`, `/restart` | Power actions |
 | `/status` | State and resource usage of one server; without a server, a list of every linked server with state, players and chat relay |
 | `/uptime` | Recorded uptime |
-| `/info` | Shareable card with a server's state, players, address and mod download button (set in the panel's **Discord** tab) and uptime; without a server it uses the game whose chat channel you are in, or your only visible server. In a server's own chat channel it works for everyone who can read that channel |
+| `/info` | Shareable card with a server's state, players, address and mod download button (set in the bot's settings) and uptime; without a server it uses the game whose chat channel you are in, or your only visible server. In a server's own chat channel it works for everyone who can read that channel |
 | `/console` | Send a console command (requires the **Console** permission) |
 | `/settings` | Link to the server's settings in the panel |
 | `/link` | Create a code that links a panel server to this Discord server (*Manage Server* only) |
@@ -233,8 +232,8 @@ for the server; turned-off features are greyed out.
 
 ### Discord access
 
-Choose a dedicated **Command channel** for each linked game server. Discord's own
-channel permissions determine which members can see and invoke commands there.
+Commands are available from every channel of a Discord server the game server is
+linked to. Discord's own permissions determine which members can use them.
 PteroRelay does not read, cache, synchronize, or map Discord roles.
 
 ### Writing patterns
@@ -367,8 +366,8 @@ console, to the Wings port of your nodes; no ports are published.
 - The agent talks to the extension over HTTPS. Every request is signed with HMAC
   using the agent's secret and protected against replay.
 - The agent has no Pterodactyl API key. Power actions, console commands and chat
-  go through the extension, which checks the Discord guild and the server's
-  configured command channel.
+  go through the extension, which checks that the Discord server is linked to the
+  game server.
 - The extension serves the agent's code at `/pterorelay-agent/bundle`, which keeps
   the agent and extension versions in step.
 - Discord servers the bot has left (kicked or removed) are kept for 30 days, then
@@ -472,7 +471,7 @@ patched using your normal panel maintenance process.
 - If an agent secret leaks, issue a new one by deploying again with **Move "…"
   here**. Using **Delete** and creating new credentials also works, but loses the
   agent's Discord links.
-- Restrict the configured command channel to trusted Discord members.
+- Give the command permissions only to trusted Discord members.
 - Never mount the Docker socket into the agent.
 - The panel must be reached over **HTTPS**: the agent installs and updates its code
   from it.

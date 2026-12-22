@@ -12,6 +12,7 @@ from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
 from chat_relay import ChatRelay, discord_message_text, event_color
 
+from utils import channels as m_channels
 from utils import state as m_state
 from utils import panel_api as m_panel
 from utils import access as m_access
@@ -58,7 +59,8 @@ def chat_bindings(server_id: str) -> list[dict]:
     """Agent bindings of a server that relay chat into a configured channel."""
     return [
         binding for binding in m_state.AGENT_BINDINGS.get(server_id, [])
-        if binding.get("chat_enabled") and binding.get("chat_channel_id") and binding_dialect(binding)
+        if binding.get("chat_enabled") and m_channels.event_channel_id(server_id, m_channels.CHAT_EVENT, binding)
+        and binding_dialect(binding)
     ]
 
 
@@ -67,7 +69,8 @@ def chat_targets(guild_id: int, channel_id: int) -> list[tuple[str, dict, Dialec
     return [
         (server_id, binding, binding["dialect"])
         for server_id in m_state.AGENT_BINDINGS for binding in chat_bindings(server_id)
-        if binding.get("discord_guild_id") == str(guild_id) and str(binding["chat_channel_id"]) == str(channel_id)
+        if binding.get("discord_guild_id") == str(guild_id)
+        and str(m_channels.event_channel_id(server_id, m_channels.CHAT_EVENT, binding)) == str(channel_id)
     ]
 
 
@@ -106,9 +109,11 @@ async def on_message(message: discord.Message):
 
 
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
-    channel = m_client.bot.get_channel(int(binding["chat_channel_id"]))
+    key = (event.custom_name or "custom") if event.kind == "custom" else event.kind
+    channel_id = m_channels.event_channel_id(server_id, key, binding)
+    channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
     if not isinstance(channel, discord.TextChannel):
-        logger.warning("Game event for %s dropped: chat channel %s unavailable", server_id, binding["chat_channel_id"])
+        logger.warning("Game event %s for %s dropped: channel %s unavailable", key, server_id, channel_id)
         return
     dialect: Dialect = binding["dialect"]
     guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id")), {})
@@ -117,12 +122,6 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     if event.kind == "custom":
         server_name = m_access.configured_servers().get(server_id, server_id)
         text = (event.message or "").replace("{server}", server_name)
-        if event.custom_destination == "notification":
-            # Same lookup as state notifications; without one the chat channel is used.
-            notification_id = binding["notification_channel_id"] if "notification_channel_id" in binding else guild.get("notification_channel_id")
-            target = m_client.bot.get_channel(int(notification_id)) if notification_id else None
-            if isinstance(target, discord.TextChannel):
-                channel = target
         if event.custom_format == "plain":
             await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
         elif event.custom_format == "webhook":

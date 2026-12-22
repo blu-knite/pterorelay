@@ -156,10 +156,15 @@ final readonly class AgentController
             ->when($agent->server_uuid, fn ($query) => $query->where('servers.uuid', '!=', $agent->server_uuid))
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
-                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.command_channel_id',
+                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features',
                 DB::raw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as chat_channel_id'),
                 DB::raw('COALESCE(binding.notification_channel_id, guild.notification_channel_id) as notification_channel_id'),
-                'binding.address', 'binding.mods_url', 'servers.uuid', 'servers.name',
+                // Set in the panel before channels and addresses moved to the bot's settings. The agent
+                // copies them once into its config; it never reads them after that.
+                DB::raw('binding.chat_channel_id as legacy_chat_channel_id'),
+                DB::raw('binding.notification_channel_id as legacy_notification_channel_id'),
+                'binding.address as legacy_address', 'binding.mods_url as legacy_mods_url',
+                'servers.uuid', 'servers.name',
             ])->get()->map(function (object $binding): object {
                 // Short identifier is the UUID's first segment (uuidShort); derived to avoid relying on the column name.
                 $binding->identifier = substr((string) $binding->uuid, 0, 8);
@@ -387,7 +392,7 @@ final readonly class AgentController
     public function power(Request $request, Server $server, SendsServerPower $power): Response
     {
         $data = $request->validate($this->actorRules() + ['signal' => ['required', 'in:start,stop,restart,kill']]);
-        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id'], $data['channel_id']);
+        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id']);
         $this->throttle("power:{$server->uuid}:{$data['guild_id']}:{$data['discord_user_id']}", 6);
 
         return $this->audit($server, $data, 'power.'.$data['signal'], fn () => $power->send($server, $data['signal']));
@@ -398,7 +403,7 @@ final readonly class AgentController
         $data = $request->validate($this->actorRules() + [
             'command' => ['required', 'string', 'max:500', 'not_regex:/[\x00-\x1f\x7f]/'],
         ]);
-        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id'], $data['channel_id']);
+        $this->authorizeDiscord($this->agent($request), $server, $data['guild_id']);
         $this->throttle("command:{$server->uuid}:{$data['guild_id']}:{$data['discord_user_id']}", 20);
 
         return $this->audit($server, $data, 'console.command', fn () => $commands->send($server, $data['command']), [
@@ -416,8 +421,8 @@ final readonly class AgentController
         ];
     }
 
-    /** Commands are accepted only in the exact channel configured for this server binding. */
-    private function authorizeDiscord(Agent $agent, Server $server, string $guildId, string $channelId): void
+    /** Commands come from any channel of a Discord server this game server is linked to. Discord permissions decide who may run them. */
+    private function authorizeDiscord(Agent $agent, Server $server, string $guildId): void
     {
         $this->refuseOwnServer($agent, $server);
         $allowed = DB::table('ext_pterorelay_server_guild as binding')
@@ -426,10 +431,8 @@ final readonly class AgentController
             ->where('binding.server_id', $server->id)
             ->where('binding.enabled', true)
             ->where('guild.discord_id', $guildId)
-            ->whereNotNull('binding.command_channel_id')
-            ->where('binding.command_channel_id', $channelId)
             ->exists();
-        abort_unless($allowed, 403, 'This Discord channel is not authorized for this server.');
+        abort_unless($allowed, 403, 'This Discord server is not linked to this game server.');
     }
 
     /** The agent must never stop, restart or send commands to the server it runs on. */
