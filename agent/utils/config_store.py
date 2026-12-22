@@ -41,8 +41,13 @@ def load_config():
     # Older agents also stored server and channel settings here; those now come from the panel.
     # A key with the wrong type (a hand-edited or older file) falls back to its default, and
     # server entries that are not objects are dropped.
-    loaded = {key: config[key] if isinstance(config.get(key), dict) else default.copy()
-              for key, default in DEFAULT_CONFIG.items()}
+    loaded = {
+        key: config[key] if isinstance(config.get(key), dict) else default.copy()
+        for key, default in DEFAULT_CONFIG.items()
+        # Keep the environment section opt-in for existing config files. New files
+        # are created from DEFAULT_CONFIG and therefore still include the section.
+        if key != "environment" or "environment" in config
+    }
     loaded["servers"] = {sid: entry for sid, entry in loaded["servers"].items() if isinstance(entry, dict)}
     return loaded
 
