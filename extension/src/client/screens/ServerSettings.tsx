@@ -40,12 +40,48 @@ const ESCAPES = ['none', 'json_string', 'double_quotes'];
 const EVENT_DEFAULTS: Record<EventKey, string> = {
     join: '#57F287', leave: '#ED4245', death: '#4F545C', advancement: '#FEE75C', broadcast: '#EB459E', server: '#5865F2',
 };
-/** Display order of the feature toggles; only features the game supports are shown. */
-const FEATURE_ORDER = ['chat_out', 'colors_out', 'chat_in', 'join_leave', 'death', 'advancements', 'server_messages', 'server_status'];
-const CAPABILITY_LABELS: Record<string, string> = {
-    chat_out: 'Discord → game', chat_in: 'Game → Discord', join_leave: 'Join / leave', death: 'Deaths', colors_out: 'Game chat colours',
-    server_messages: 'Server messages', advancements: 'Advancements', server_status: 'Server start / stop',
-};
+/** The modules shown as cards. Only modules the game supports are shown; a module's toggle is its feature. */
+type ModuleDef = { feature: string; title: string; description: string; colors: EventKey[] };
+const MODULES: ModuleDef[] = [
+    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.', colors: [] },
+    { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.", colors: [] },
+    { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.', colors: ['join', 'leave'] },
+    { feature: 'death', title: 'Deaths', description: 'Post when a player dies.', colors: ['death'] },
+    { feature: 'advancements', title: 'Advancements', description: 'Post achievements and advancements.', colors: ['advancement'] },
+    { feature: 'server_messages', title: 'Server messages', description: 'Post broadcasts and messages from the server.', colors: ['broadcast'] },
+    { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.', colors: ['server'] },
+];
+function ModuleCard({ module, enabled, onToggle, colors, onColor }: {
+    module: ModuleDef; enabled: boolean; onToggle: () => void;
+    colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
+}) {
+    return (
+        <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
+            <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
+                <h4 className="prelay:font-semibold prelay:text-foreground">{module.title}</h4>
+                <button type="button" role="switch" aria-checked={enabled} aria-label={`${module.title}: ${enabled ? 'on' : 'off'}`}
+                    onClick={onToggle}
+                    className={`prelay:relative prelay:h-6 prelay:w-11 prelay:shrink-0 prelay:rounded-full prelay:transition ${enabled ? 'prelay:bg-emerald-500' : 'prelay:bg-muted-foreground/40'}`}>
+                    <span className={`prelay:absolute prelay:left-0.5 prelay:top-0.5 prelay:h-5 prelay:w-5 prelay:rounded-full prelay:bg-white prelay:transition ${enabled ? 'prelay:translate-x-5' : ''}`} />
+                </button>
+            </div>
+            <p className="prelay:text-sm prelay:text-muted-foreground">{module.description}</p>
+            <details className="prelay:text-sm">
+                <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
+                <div className="prelay:mt-3 prelay:grid prelay:gap-2">
+                    {module.colors.map((key) => (
+                        <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
+                            <input type="color" value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
+                            {key} colour
+                        </label>
+                    ))}
+                    {module.colors.length === 0 && <span className="prelay:text-muted-foreground">No other settings for this module.</span>}
+                </div>
+            </details>
+        </div>
+    );
+}
+
 const fieldClass = 'prelay:min-h-10 prelay:w-full prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-foreground';
 const monoClass = `${fieldClass} prelay:font-mono prelay:text-xs`;
 
@@ -461,24 +497,15 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         {adapter && <>
             {adapter.notes && <p className="prelay:text-sm prelay:text-muted-foreground">{adapter.notes}</p>}
             {adapter.status && <p className={`prelay:text-sm ${adapter.status === 'verified' ? 'prelay:text-muted-foreground' : 'prelay:text-warning'}`}>{adapter.status === 'verified' ? '✓ ' : '⚠ '}{STATUS_TEXT[adapter.status]}</p>}
-            <div className="prelay:flex prelay:flex-wrap prelay:gap-2">{FEATURE_ORDER.filter((feature) => adapter.capabilities.includes(feature)).map((feature) => {
-                const enabled = !disabled.includes(feature);
-                return <button key={feature} type="button" aria-pressed={enabled} title={enabled ? 'Enabled — click to turn off' : 'Disabled — click to turn on'}
-                    onClick={() => toggleFeature(feature)}
-                    className={`prelay:rounded prelay:border prelay:px-2 prelay:py-1 prelay:text-xs prelay:transition ${enabled
-                        ? 'prelay:border-primary prelay:bg-primary/15 prelay:text-foreground'
-                        : 'prelay:border-border prelay:text-muted-foreground prelay:line-through prelay:opacity-50'}`}>
-                    {enabled ? '✓ ' : ''}{CAPABILITY_LABELS[feature] ?? feature}
-                </button>;
-            })}
+            <div className="prelay:grid prelay:grid-cols-1 prelay:gap-3 prelay:sm:grid-cols-2 prelay:xl:grid-cols-3">
+                {MODULES.filter((module) => adapter.capabilities.includes(module.feature)).map((module) => (
+                    <ModuleCard key={module.feature} module={module} enabled={!disabled.includes(module.feature)}
+                        onToggle={() => toggleFeature(module.feature)} colors={colors}
+                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))} />
+                ))}
             </div>
         </>}
         {chatEnabled && chosenChannel && !chosenChannel.can_webhook && <p className="prelay:text-sm prelay:text-muted-foreground">Without the Manage Webhooks permission, game messages are posted by the bot instead of under the player's name.</p>}
-        <div className="prelay:flex prelay:flex-wrap prelay:gap-4">{(Object.keys(EVENT_DEFAULTS) as EventKey[]).map((key) =>
-            <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:text-sm prelay:capitalize">
-                <input type="color" value={colors[key]} onChange={(event) => setColors((current) => ({ ...current, [key]: event.target.value.toUpperCase() }))} />{key}
-            </label>)}
-        </div>
         {adapter && <div className="prelay:grid prelay:gap-3">
             <button type="button" className="prelay:w-fit prelay:text-sm prelay:underline" onClick={() => setShowAdvanced(!showAdvanced)}>{showAdvanced ? 'Hide' : 'Show'} advanced console settings</button>
             {showAdvanced && <div className="prelay:grid prelay:gap-3">
