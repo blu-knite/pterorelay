@@ -4,6 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import bot
+from handlers import client as m_client
+from handlers import console as m_console
+from handlers import game_chat as m_chat
+from handlers import heartbeat as m_heartbeat
+from handlers import status as m_status
+from utils import panel_api as m_panel
+from utils import state as m_state
+import aiohttp
+import discord
 from adapters.engine import GameEvent
 from adapters.registry import resolve
 from chat_relay import event_color, webhook_username
@@ -29,9 +38,9 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client = SimpleNamespace(chat=AsyncMock(), logs=AsyncMock())
         self.patches = [
-            patch.object(bot, "AGENT_CLIENT", self.client),
-            patch.object(bot, "AGENT_SERVER_UUIDS", {"abcd1234": "abcd1234-0000-0000-0000-000000000000"}),
-            patch.object(bot, "get_http_session", AsyncMock()),
+            patch.object(m_state, "AGENT_CLIENT", self.client),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"abcd1234": "abcd1234-0000-0000-0000-000000000000"}),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
         ]
         for item in self.patches:
             item.start()
@@ -41,8 +50,8 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
             item.stop()
 
     async def test_message_in_linked_channel_is_sent_as_tellraw(self):
-        with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding()]}):
-            await bot.on_message(fake_message("**hi** there"))
+        with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": [binding()]}):
+            await m_chat.on_message(fake_message("**hi** there"))
         self.client.chat.assert_awaited_once()
         _, uuid, commands, actor = self.client.chat.await_args.args
         self.assertEqual(uuid, "abcd1234-0000-0000-0000-000000000000")
@@ -55,27 +64,27 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
             [binding(chat_channel_id="999")],
             [binding(chat_enabled=False)],
         ):
-            with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": bindings}):
-                await bot.on_message(fake_message())
+            with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": bindings}):
+                await m_chat.on_message(fake_message())
         self.client.chat.assert_not_awaited()
 
     async def test_disabled_chat_out_feature_is_respected(self):
-        with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding(disabled_features=["chat_out"])]}):
-            await bot.on_message(fake_message())
+        with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": [binding(disabled_features=["chat_out"])]}):
+            await m_chat.on_message(fake_message())
         self.client.chat.assert_not_awaited()
 
     async def test_bot_and_webhook_messages_are_ignored(self):
         message = fake_message()
         message.webhook_id = 1
-        with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding()]}):
-            await bot.on_message(message)
+        with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": [binding()]}):
+            await m_chat.on_message(message)
         self.client.chat.assert_not_awaited()
 
     async def test_failure_adds_warning_reaction(self):
-        self.client.chat.side_effect = bot.aiohttp.ClientError("down")
+        self.client.chat.side_effect = aiohttp.ClientError("down")
         message = fake_message()
-        with patch.object(bot, "AGENT_BINDINGS", {"abcd1234": [binding()]}):
-            await bot.on_message(message)
+        with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": [binding()]}):
+            await m_chat.on_message(message)
         message.add_reaction.assert_awaited_once_with("⚠️")
 
 
@@ -89,20 +98,20 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
         ]))
         deliver = AsyncMock()
         with (
-            patch.object(bot, "AGENT_CLIENT", client),
-            patch.object(bot, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot, "CONSOLE_TAILERS", {}),
-            patch.object(bot, "PLAYER_TRACKERS", {}),
-            patch.object(bot, "STATUS_CACHE", {}),
-            patch.object(bot, "deliver_game_event", deliver),
+            patch.object(m_state, "AGENT_CLIENT", client),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_console, "CONSOLE_TAILERS", {}),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
+            patch.object(m_status, "STATUS_CACHE", {}),
+            patch.object(m_chat, "deliver_game_event", deliver),
         ):
-            await bot.relay_server_console("abcd1234", [binding()])
+            await m_console.relay_server_console("abcd1234", [binding()])
             deliver.assert_not_awaited()
-            await bot.relay_server_console("abcd1234", [binding()])
+            await m_console.relay_server_console("abcd1234", [binding()])
             kinds = [call.args[2].kind for call in deliver.await_args_list]
             self.assertEqual(kinds, ["join", "chat"])
-            self.assertEqual(bot.PLAYER_TRACKERS["abcd1234"].names, ["Steve"])
+            self.assertEqual(m_console.PLAYER_TRACKERS["abcd1234"].names, ["Steve"])
 
     async def test_disabled_event_kinds_are_not_delivered_but_players_tracked(self):
         client = SimpleNamespace(logs=AsyncMock(side_effect=[
@@ -111,42 +120,42 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
         ]))
         deliver = AsyncMock()
         with (
-            patch.object(bot, "AGENT_CLIENT", client),
-            patch.object(bot, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot, "CONSOLE_TAILERS", {}),
-            patch.object(bot, "PLAYER_TRACKERS", {}),
-            patch.object(bot, "STATUS_CACHE", {}),
-            patch.object(bot, "deliver_game_event", deliver),
+            patch.object(m_state, "AGENT_CLIENT", client),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"abcd1234": "uuid"}),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_console, "CONSOLE_TAILERS", {}),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
+            patch.object(m_status, "STATUS_CACHE", {}),
+            patch.object(m_chat, "deliver_game_event", deliver),
         ):
             disabled = binding(disabled_features=["join_leave"])
-            await bot.relay_server_console("abcd1234", [disabled])
-            await bot.relay_server_console("abcd1234", [disabled])
-            self.assertEqual(bot.PLAYER_TRACKERS["abcd1234"].names, ["Steve"])
+            await m_console.relay_server_console("abcd1234", [disabled])
+            await m_console.relay_server_console("abcd1234", [disabled])
+            self.assertEqual(m_console.PLAYER_TRACKERS["abcd1234"].names, ["Steve"])
         self.assertEqual([call.args[2].kind for call in deliver.await_args_list], ["chat"])
 
     async def test_offline_server_is_not_polled(self):
         client = SimpleNamespace(logs=AsyncMock())
         with (
-            patch.object(bot, "AGENT_CLIENT", client),
-            patch.object(bot, "STATUS_CACHE", {"abcd1234": (0, {"current_state": "offline"})}),
-            patch.object(bot, "CONSOLE_TAILERS", {}),
-            patch.object(bot, "PLAYER_TRACKERS", {}),
+            patch.object(m_state, "AGENT_CLIENT", client),
+            patch.object(m_status, "STATUS_CACHE", {"abcd1234": (0, {"current_state": "offline"})}),
+            patch.object(m_console, "CONSOLE_TAILERS", {}),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
         ):
-            await bot.relay_server_console("abcd1234", [binding()])
+            await m_console.relay_server_console("abcd1234", [binding()])
         client.logs.assert_not_awaited()
 
     async def test_chat_event_uses_webhook_identity(self):
-        channel = bot.discord.TextChannel.__new__(bot.discord.TextChannel)
+        channel = discord.TextChannel.__new__(discord.TextChannel)
         relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock())
         with (
-            patch.object(bot.bot, "get_channel", lambda _id: channel),
-            patch.object(bot, "CHAT_RELAY", relay),
+            patch.object(m_client.bot, "get_channel", lambda _id: channel),
+            patch.object(m_chat, "CHAT_RELAY", relay),
         ):
-            await bot.deliver_game_event("abcd1234", binding(), GameEvent("chat", "Steve", "hi"))
-            await bot.deliver_game_event("abcd1234", binding(), GameEvent("join", "Steve"))
-            await bot.deliver_game_event("abcd1234", binding(), GameEvent("broadcast", None, "Restart *soon*"))
-            await bot.deliver_game_event("abcd1234", binding(), GameEvent("advancement", "Steve", "Stone Age"))
+            await m_chat.deliver_game_event("abcd1234", binding(), GameEvent("chat", "Steve", "hi"))
+            await m_chat.deliver_game_event("abcd1234", binding(), GameEvent("join", "Steve"))
+            await m_chat.deliver_game_event("abcd1234", binding(), GameEvent("broadcast", None, "Restart *soon*"))
+            await m_chat.deliver_game_event("abcd1234", binding(), GameEvent("advancement", "Steve", "Stone Age"))
         broadcast, advancement = relay.post_event.await_args_list[-2:]
         self.assertEqual(broadcast.args[1:], (r"📢 Restart \*soon\*", 0xEB459E))
         self.assertIn("Stone Age", advancement.args[1])
@@ -165,17 +174,17 @@ if __name__ == "__main__":
 
 class HeartbeatLoggingTests(unittest.IsolatedAsyncioTestCase):
     async def test_network_blips_warn_and_only_repeated_failures_are_errors(self):
-        client = SimpleNamespace(heartbeat=AsyncMock(side_effect=bot.aiohttp.ClientOSError(104, "Connection reset by peer")))
+        client = SimpleNamespace(heartbeat=AsyncMock(side_effect=aiohttp.ClientOSError(104, "Connection reset by peer")))
         with (
-            patch.object(bot, "AGENT_CLIENT", client),
-            patch.object(bot, "HEARTBEAT_FAILURES", 0),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot.bot, "is_ready", lambda: True),
-            patch.object(type(bot.bot), "guilds", new=[]),
+            patch.object(m_state, "AGENT_CLIENT", client),
+            patch.object(m_heartbeat, "HEARTBEAT_FAILURES", 0),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_client.bot, "is_ready", lambda: True),
+            patch.object(type(m_client.bot), "guilds", new=[]),
             self.assertLogs("ptero-bot", level="WARNING") as logs,
         ):
             for _ in range(3):
-                await bot.sync_agent_heartbeat.coro()
+                await m_heartbeat.sync_agent_heartbeat.coro()
         levels = [record.levelname for record in logs.records]
         self.assertEqual(levels, ["WARNING", "WARNING", "ERROR"])
         self.assertTrue(all(record.exc_info is None for record in logs.records))
@@ -194,10 +203,10 @@ class RelayHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("\*\*bold\*\*", content)
 
     async def test_avatar_url_encodes_player_names(self):
-        channel = bot.discord.TextChannel.__new__(bot.discord.TextChannel)
+        channel = discord.TextChannel.__new__(discord.TextChannel)
         relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock())
-        with patch.object(bot.bot, "get_channel", lambda _id: channel), patch.object(bot, "CHAT_RELAY", relay):
-            await bot.deliver_game_event("abcd1234", binding(), GameEvent("chat", "a/../b?x", "hi"))
+        with patch.object(m_client.bot, "get_channel", lambda _id: channel), patch.object(m_chat, "CHAT_RELAY", relay):
+            await m_chat.deliver_game_event("abcd1234", binding(), GameEvent("chat", "a/../b?x", "hi"))
         self.assertTrue(relay.post_chat.await_args.kwargs["avatar_url"].endswith("/avatar/a%2F..%2Fb%3Fx/64"))
 
 
@@ -205,16 +214,16 @@ class ConsoleBatchTests(unittest.IsolatedAsyncioTestCase):
     def patches(self, client):
         servers = {"aaaa0001": "uuid-1", "aaaa0002": "uuid-2", "aaaa0003": "uuid-3"}
         return [
-            patch.object(bot, "AGENT_CLIENT", client),
-            patch.object(bot, "AGENT_SERVER_UUIDS", servers),
-            patch.object(bot, "AGENT_BINDINGS", {sid: [binding()] for sid in servers}),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot, "CONSOLE_TAILERS", {}),
-            patch.object(bot, "PLAYER_TRACKERS", {}),
-            patch.object(bot, "STATUS_CACHE", {}),
-            patch.object(bot, "CONSOLE_RELAY_TARGETS", set()),
-            patch.object(bot, "CONSOLE_BATCH_SUPPORTED", True),
-            patch.object(bot, "CONSOLE_MODE", "poll"),
+            patch.object(m_state, "AGENT_CLIENT", client),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", servers),
+            patch.object(m_state, "AGENT_BINDINGS", {sid: [binding()] for sid in servers}),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_console, "CONSOLE_TAILERS", {}),
+            patch.object(m_console, "PLAYER_TRACKERS", {}),
+            patch.object(m_status, "STATUS_CACHE", {}),
+            patch.object(m_console, "CONSOLE_RELAY_TARGETS", set()),
+            patch.object(m_console, "CONSOLE_BATCH_SUPPORTED", True),
+            patch.object(m_console, "CONSOLE_MODE", "poll"),
         ]
 
     async def test_all_relayed_consoles_are_read_in_one_request(self):
@@ -226,7 +235,7 @@ class ConsoleBatchTests(unittest.IsolatedAsyncioTestCase):
         for item in active:
             item.start()
         try:
-            await bot.relay_console_events.coro()
+            await m_console.relay_console_events.coro()
         finally:
             for item in reversed(active):
                 item.stop()
@@ -235,14 +244,14 @@ class ConsoleBatchTests(unittest.IsolatedAsyncioTestCase):
         client.logs.assert_not_awaited()
 
     async def test_older_panel_falls_back_to_one_request_per_server(self):
-        not_found = bot.aiohttp.ClientResponseError(SimpleNamespace(real_url="x"), (), status=404)
+        not_found = aiohttp.ClientResponseError(SimpleNamespace(real_url="x"), (), status=404)
         client = SimpleNamespace(logs_batch=AsyncMock(side_effect=not_found), logs=AsyncMock(return_value=[]))
         active = self.patches(client)
         for item in active:
             item.start()
         try:
-            await bot.relay_console_events.coro()
-            self.assertFalse(bot.CONSOLE_BATCH_SUPPORTED)
+            await m_console.relay_console_events.coro()
+            self.assertFalse(m_console.CONSOLE_BATCH_SUPPORTED)
         finally:
             for item in reversed(active):
                 item.stop()
@@ -256,20 +265,20 @@ class DiagnosticsTests(unittest.TestCase):
             "aaaa0002": [binding(chat_channel_id="555")],
         }
         with (
-            patch.object(bot, "AGENT_BINDINGS", bindings),
-            patch.object(bot, "AGENT_SERVER_UUIDS", {"aaaa0001": "uuid-1", "aaaa0002": "uuid-2"}),
-            patch.object(bot, "CONSOLE_RELAY_PROBLEMS", {"aaaa0002": "ConsoleUnavailable: offline"}),
-            patch.object(bot, "CHAT_OUT_PROBLEMS", {}),
-            patch.object(bot, "PROBLEM_SINCE", {}),
-            patch.object(bot.bot, "get_channel", lambda _id: None),
+            patch.object(m_state, "AGENT_BINDINGS", bindings),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"aaaa0001": "uuid-1", "aaaa0002": "uuid-2"}),
+            patch.object(m_console, "CONSOLE_RELAY_PROBLEMS", {"aaaa0002": "ConsoleUnavailable: offline"}),
+            patch.object(m_chat, "CHAT_OUT_PROBLEMS", {}),
+            patch.object(m_chat, "PROBLEM_SINCE", {}),
+            patch.object(m_client.bot, "get_channel", lambda _id: None),
         ):
-            first = bot.collect_diagnostics()
-            second = bot.collect_diagnostics()
+            first = m_heartbeat.collect_diagnostics()
+            second = m_heartbeat.collect_diagnostics()
         kinds = {(p["kind"], p["server"]) for p in first["problems"]}
         self.assertEqual(kinds, {("setup", "uuid-1"), ("console", "uuid-2"), ("channel", "uuid-2")})
         self.assertEqual([p["since"] for p in first["problems"]], [p["since"] for p in second["problems"]])
 
     def test_bot_info_reports_identity_and_intent(self):
-        info = bot.bot_info()
+        info = m_heartbeat.bot_info()
         self.assertIn("message_content", info)
         self.assertTrue(info["message_content"])

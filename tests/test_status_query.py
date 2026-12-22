@@ -3,7 +3,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
-import bot
+
+from components.slash_commands.general import info as m_info
+from handlers import console as m_console
+from handlers import game_chat as m_chat
+from handlers import status as m_status
+from utils import panel_api as m_panel
+from utils import state as m_state
+import asyncio
 from adapters.engine import STATUS_MAX_TIMEOUT, dialect_for, parse_status
 from adapters.registry import get_preset, resolve
 from test_chat_relay import binding
@@ -58,13 +65,13 @@ class ParseTests(unittest.TestCase):
 
 class ReplyLinesTests(unittest.TestCase):
     def test_lines_after_the_snapshot_anchor(self):
-        self.assertEqual(bot.reply_lines(["a", "b"], ["a", "b", "x", "reply"]), ["x", "reply"])
+        self.assertEqual(m_status.reply_lines(["a", "b"], ["a", "b", "x", "reply"]), ["x", "reply"])
 
     def test_no_snapshot_means_every_line(self):
-        self.assertEqual(bot.reply_lines([], ["x"]), ["x"])
+        self.assertEqual(m_status.reply_lines([], ["x"]), ["x"])
 
     def test_missing_anchor_means_no_reply_is_assumed(self):
-        self.assertEqual(bot.reply_lines(["gone"], ["x", "older reply"]), [])
+        self.assertEqual(m_status.reply_lines(["gone"], ["x", "older reply"]), [])
 
 
 class QueryTests(unittest.IsolatedAsyncioTestCase):
@@ -73,13 +80,13 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
         self.client.logs = AsyncMock(side_effect=[["old"], ["old", "reply"]])
         self.client.command = AsyncMock()
         self.patches = [
-            patch.object(bot, "AGENT_CLIENT", self.client),
-            patch.object(bot, "get_http_session", AsyncMock()),
-            patch.object(bot, "server_uuid", return_value="uuid"),
-            patch.object(bot, "cached_state", return_value="running"),
-            patch.object(bot, "status_dialect", return_value=resolve("minecraft-java")),
-            patch.object(bot, "STATUS_QUERY_CACHE", {}),
-            patch.object(bot.asyncio, "sleep", AsyncMock()),
+            patch.object(m_state, "AGENT_CLIENT", self.client),
+            patch.object(m_panel, "get_http_session", AsyncMock()),
+            patch.object(m_panel, "server_uuid", return_value="uuid"),
+            patch.object(m_status, "cached_state", return_value="running"),
+            patch.object(m_status, "status_dialect", return_value=resolve("minecraft-java")),
+            patch.object(m_status, "STATUS_QUERY_CACHE", {}),
+            patch.object(asyncio, "sleep", AsyncMock()),
         ]
         for item in self.patches:
             item.start()
@@ -87,26 +94,26 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sends_the_command_and_reads_the_reply(self):
         self.client.logs = AsyncMock(side_effect=[["old"], ["old", MC_LIST]])
-        self.assertEqual(await bot.query_server_status("abcd1234", ACTOR), (2, 20))
+        self.assertEqual(await m_status.query_server_status("abcd1234", ACTOR), (2, 20))
         self.client.command.assert_awaited_once_with(unittest.mock.ANY, "uuid", "list", ACTOR)
 
     async def test_results_are_cached_for_a_short_time(self):
         self.client.logs = AsyncMock(side_effect=[["old"], ["old", MC_LIST]])
-        await bot.query_server_status("abcd1234", ACTOR)
-        self.assertEqual(await bot.query_server_status("abcd1234", ACTOR), (2, 20))
+        await m_status.query_server_status("abcd1234", ACTOR)
+        self.assertEqual(await m_status.query_server_status("abcd1234", ACTOR), (2, 20))
         self.client.command.assert_awaited_once()
 
     async def test_refused_command_falls_back_without_raising(self):
         self.client.command = AsyncMock(side_effect=RuntimeError("forbidden"))
-        self.assertIsNone(await bot.query_server_status("abcd1234", ACTOR))
+        self.assertIsNone(await m_status.query_server_status("abcd1234", ACTOR))
 
     async def test_silent_game_times_out_to_none(self):
         self.client.logs = AsyncMock(return_value=["old"])
-        self.assertIsNone(await bot.query_server_status("abcd1234", ACTOR))
+        self.assertIsNone(await m_status.query_server_status("abcd1234", ACTOR))
 
     async def test_stopped_server_is_not_queried(self):
-        with patch.object(bot, "cached_state", return_value="offline"):
-            self.assertIsNone(await bot.query_server_status("abcd1234", ACTOR))
+        with patch.object(m_status, "cached_state", return_value="offline"):
+            self.assertIsNone(await m_status.query_server_status("abcd1234", ACTOR))
         self.client.command.assert_not_awaited()
 
 
@@ -116,31 +123,31 @@ class EmbedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_status_shows_exact_count_and_max_without_chat_relay(self):
         with (
-            patch.object(bot, "query_server_status", AsyncMock(return_value=(2, 20))),
-            patch.object(bot, "tracked_players", return_value=None),
-            patch.object(bot, "chat_bindings", return_value=[]),
+            patch.object(m_status, "query_server_status", AsyncMock(return_value=(2, 20))),
+            patch.object(m_console, "tracked_players", return_value=None),
+            patch.object(m_chat, "chat_bindings", return_value=[]),
         ):
-            embed = await bot.build_status_embed(
+            embed = await m_status.build_status_embed(
                 "abcd1234", "My", {"uptime_data": {}}, status_data={"current_state": "running", "resources": {
                     "cpu_absolute": 1.0, "memory_bytes": 0, "disk_bytes": 0, "network_rx_bytes": 0, "network_tx_bytes": 0}},
                 actor=ACTOR)
         self.assertIn("(2/20)", self.field(embed).name)
 
     def test_info_shows_exact_count_and_nobody_when_zero(self):
-        embed = bot.info_embed("My", "running", [], False, None, 0, "en", exact=(0, 20))
+        embed = m_info.info_embed("My", "running", [], False, None, 0, "en", exact=(0, 20))
         self.assertIn("(0/20)", self.field_info(embed).name)
         self.assertEqual(self.field_info(embed).value, "—")
 
     def test_info_without_exact_keeps_the_tracked_behaviour(self):
-        embed = bot.info_embed("My", "running", ["Steve"], True, None, 0, "en")
+        embed = m_info.info_embed("My", "running", ["Steve"], True, None, 0, "en")
         self.assertIn("(1)", self.field_info(embed).name)
 
     def field_info(self, embed):
         return next(f for f in embed.fields if "Players" in f.name or "Igralci" in f.name or "👥" in f.name)
 
     def test_exact_count_text(self):
-        self.assertEqual(bot.exact_count_text((3, None)), "3")
-        self.assertEqual(bot.exact_count_text((2, 20)), "2/20")
+        self.assertEqual(m_status.exact_count_text((3, None)), "3")
+        self.assertEqual(m_status.exact_count_text((2, 20)), "2/20")
 
 
 if __name__ == "__main__":

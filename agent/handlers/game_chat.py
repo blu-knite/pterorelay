@@ -1,0 +1,162 @@
+"""Relays Discord messages and game events in both directions."""
+
+import discord
+import aiohttp
+import os
+import asyncio
+import logging
+import re
+import urllib.parse
+from i18n import translate
+from agent_client import DiscordActor
+from adapters.engine import ChatOut, Dialect, render_outgoing
+from chat_relay import ChatRelay, discord_message_text, event_color
+
+from utils import state as m_state
+from utils import panel_api as m_panel
+from utils import access as m_access
+from handlers import client as m_client
+
+logger = logging.getLogger("ptero-bot")
+
+
+# Bots are never relayed into games, except these IDs (the soak test checker, see soak/README.md).
+RELAY_BOT_IDS = {int(part) for part in re.findall(r"\d{1,20}", os.getenv("RELAY_BOT_IDS", ""))}
+
+
+CHAT_RELAY = ChatRelay(m_client.bot)
+
+
+CUSTOM_TRIGGER_LAST_SENT: dict[tuple[str, str, str], float] = {}
+
+
+# Console lines are sometimes echoed twice (polling overlap, plugin double logging): the same
+# rendered message from one trigger within this many seconds is posted once.
+CUSTOM_TRIGGER_LAST_TEXT: dict[tuple[str, str, str], tuple[str, float]] = {}
+
+
+CUSTOM_DEDUPE_SECONDS = 3.0
+
+
+def binding_dialect(binding: dict) -> Dialect | None:
+    return binding.get("dialect")
+
+
+EVENT_FEATURES = {
+    "chat": "chat_in", "join": "join_leave", "leave": "join_leave", "death": "death",
+    "advancement": "advancements", "broadcast": "server_messages",
+    "server_ready": "server_status", "server_stop": "server_status",
+}
+
+
+def feature_enabled(binding: dict | None, feature: str) -> bool:
+    """Features are on unless switched off for the binding in the panel."""
+    return binding is None or feature not in (binding.get("disabled_features") or [])
+
+
+def chat_bindings(server_id: str) -> list[dict]:
+    """Agent bindings of a server that relay chat into a configured channel."""
+    return [
+        binding for binding in m_state.AGENT_BINDINGS.get(server_id, [])
+        if binding.get("chat_enabled") and binding.get("chat_channel_id") and binding_dialect(binding)
+    ]
+
+
+def chat_targets(guild_id: int, channel_id: int) -> list[tuple[str, dict, Dialect]]:
+    """Servers whose chat is linked to a Discord channel: (server_id, binding, dialect)."""
+    return [
+        (server_id, binding, binding["dialect"])
+        for server_id in m_state.AGENT_BINDINGS for binding in chat_bindings(server_id)
+        if binding.get("discord_guild_id") == str(guild_id) and str(binding["chat_channel_id"]) == str(channel_id)
+    ]
+
+
+@m_client.bot.event
+async def on_message(message: discord.Message):
+    if message.webhook_id or not message.guild or (message.author.bot and message.author.id not in RELAY_BOT_IDS):
+        return
+    targets = chat_targets(message.guild.id, message.channel.id)
+    if not targets:
+        return
+    text = discord_message_text(message)
+    if not text:
+        return
+    failed = False
+    for server_id, binding, dialect in targets:
+        if not feature_enabled(binding, "chat_out"):
+            continue
+        commands = render_outgoing(dialect, ChatOut(message.author.display_name, text, None, None))
+        if not commands:
+            logger.debug("Chat to %s dropped: adapter %s cannot send chat", server_id, dialect.id)
+            continue
+        try:
+            actor = DiscordActor(str(message.guild.id), str(message.author.id), str(message.channel.id))
+            await m_state.AGENT_CLIENT.chat(await m_panel.get_http_session(), m_state.AGENT_SERVER_UUIDS[server_id], commands, actor)
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError) as exc:
+            failed = True
+            CHAT_OUT_PROBLEMS[server_id] = f"Discord to game chat failed: {type(exc).__name__}: {exc}"[:300]
+            logger.warning("Chat relay to %s failed: %s", server_id, exc)
+        else:
+            CHAT_OUT_PROBLEMS.pop(server_id, None)
+    if failed:
+        try:
+            await message.add_reaction("⚠️")
+        except discord.HTTPException:
+            pass
+
+
+async def deliver_game_event(server_id: str, binding: dict, event) -> None:
+    channel = m_client.bot.get_channel(int(binding["chat_channel_id"]))
+    if not isinstance(channel, discord.TextChannel):
+        logger.warning("Game event for %s dropped: chat channel %s unavailable", server_id, binding["chat_channel_id"])
+        return
+    dialect: Dialect = binding["dialect"]
+    guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id")), {})
+    locale = guild.get("locale", m_state.DEFAULT_LOCALE)
+    player = discord.utils.escape_markdown(event.player or "?")
+    if event.kind == "custom":
+        server_name = m_access.configured_servers().get(server_id, server_id)
+        text = (event.message or "").replace("{server}", server_name)
+        if event.custom_destination == "notification":
+            # Same lookup as state notifications; without one the chat channel is used.
+            notification_id = binding["notification_channel_id"] if "notification_channel_id" in binding else guild.get("notification_channel_id")
+            target = m_client.bot.get_channel(int(notification_id)) if notification_id else None
+            if isinstance(target, discord.TextChannel):
+                channel = target
+        if event.custom_format == "plain":
+            await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
+        elif event.custom_format == "webhook":
+            await CHAT_RELAY.post_custom(channel, event.custom_name or "Event", text)
+        else:
+            color = int(event.custom_color[1:], 16) if event.custom_color else event_color("server", binding.get("event_colors"))
+            await CHAT_RELAY.post_event(channel, text, color)
+        return
+    if event.kind == "chat":
+        avatar = (
+            dialect.avatar_url.replace("{player}", urllib.parse.quote(event.player, safe=""))
+            if dialect.avatar_url and event.player else None
+        )
+        await CHAT_RELAY.post_chat(channel, event.player, event.message, rank=event.rank, avatar_url=avatar)
+        return
+    if event.kind in ("server_ready", "server_stop"):
+        text = translate(f"chat.{event.kind}", locale, {"server": m_access.configured_servers().get(server_id, server_id)})
+    elif event.kind == "broadcast":
+        text = translate(
+            "chat.broadcast_player" if event.player else "chat.broadcast", locale,
+            {"player": player, "message": discord.utils.escape_markdown(event.message or "")},
+        )
+    elif event.kind == "advancement":
+        text = translate("chat.advancement", locale, {"player": player, "message": discord.utils.escape_markdown(event.message or "")})
+    elif event.kind == "death":
+        message = discord.utils.escape_markdown(event.message or "")
+        text = translate("chat.death" if message else "chat.death_plain", locale, {"player": player, "message": message})
+    else:
+        text = translate(f"chat.{event.kind}", locale, {"player": player})
+    await CHAT_RELAY.post_event(channel, text, event_color(event.kind, binding.get("event_colors")))
+
+
+# Latest Discord → game failure per server, reported to the panel until a message gets through.
+CHAT_OUT_PROBLEMS: dict[str, str] = {}
+
+
+PROBLEM_SINCE: dict[tuple[str, str, str], str] = {}

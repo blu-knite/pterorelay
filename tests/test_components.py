@@ -53,14 +53,16 @@ class LoaderTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("ENABLE_DEBUG_COMMANDS", None)
             tree = MagicMock()
-            self.assertEqual(slash_commands.load(tree, make_ctx()), [])
-            tree.add_command.assert_not_called()
+            registered = slash_commands.load(tree, make_ctx())
+            self.assertNotIn("relaylogs", registered)
+            self.assertFalse(any(call.args[0].name == "relaylogs" for call in tree.add_command.call_args_list))
 
     def test_debug_component_registers_when_enabled(self):
         with patch.dict(os.environ, {"ENABLE_DEBUG_COMMANDS": "true"}):
             tree = MagicMock()
-            self.assertEqual(slash_commands.load(tree, make_ctx()), ["relaylogs"])
-            self.assertEqual(tree.add_command.call_args.args[0].name, "relaylogs")
+            registered = slash_commands.load(tree, make_ctx())
+            self.assertIn("relaylogs", registered)
+            self.assertTrue(any(call.args[0].name == "relaylogs" for call in tree.add_command.call_args_list))
 
     def test_components_keep_their_own_behaviour_and_broken_ones_are_skipped(self):
         def component(name, value):
