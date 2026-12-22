@@ -9,6 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from adapters import validation
+from adapters.event_model import to_legacy
 from adapters.engine import Dialect, dialect_for
 
 logger = logging.getLogger("ptero-bot.adapters")
@@ -24,7 +25,7 @@ def presets() -> dict[str, dict]:
         data = json.loads(path.read_text(encoding="utf-8"))
         for problem in validation.check_preset(data):
             logger.warning("Preset %s: %s", path.name, problem)
-        loaded[str(data["id"])] = data
+        loaded[str(data["id"])] = to_legacy(data)  # the engine reads the version 1 shape
     return loaded
 
 
