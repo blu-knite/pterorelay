@@ -1,4 +1,0 @@
-# Local agent environment contains bot credentials and must never be committed.
-.env
-.env.*
-!.env.example
