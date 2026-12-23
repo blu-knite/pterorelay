@@ -1,8 +1,18 @@
 # PHP environment for running the Pterodactyl panel's PHPStan and Pest against the extension.
 FROM php:8.4-cli
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
-RUN apt-get update && apt-get install -y --no-install-recommends git unzip default-mysql-client && rm -rf /var/lib/apt/lists/* \
-    && install-php-extensions intl pdo_mysql zip bcmath gd posix pcntl redis
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends git unzip default-mysql-client; \
+    rm -rf /var/lib/apt/lists/*; \
+    install-php-extensions intl; \
+    install-php-extensions pdo_mysql; \
+    install-php-extensions zip; \
+    install-php-extensions bcmath; \
+    install-php-extensions gd; \
+    install-php-extensions posix; \
+    install-php-extensions pcntl; \
+    install-php-extensions redis
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 # The test MySQL container uses a self-signed certificate.
 RUN echo "memory_limit=-1" > /usr/local/etc/php/conf.d/memory.ini \
