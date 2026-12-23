@@ -118,6 +118,26 @@ def _render(template: object, values: dict) -> str | None:
     return _TEMPLATE_FIELD.sub(lambda found: str(values.get(found.group(1), "")), template).strip() or None
 
 
+def _fill(template: object, values: dict) -> str | None:
+    """Fill every {name} in a field template; None when any name has no value (the field is skipped)."""
+    if not isinstance(template, str) or not template:
+        return None
+    missing = []
+
+    def replace(found):
+        key = found.group(1)
+        if key not in values or values[key] in (None, ""):
+            missing.append(key)
+            return ""
+        return str(values[key])
+
+    text = re.sub(r"\{(\w+)\}", replace, template)
+    if missing:
+        return None
+    text = text.replace("\\n", "\n").strip()  # presets write a line break as backslash-n
+    return text or None
+
+
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = (event.custom_name or "custom") if event.kind == "custom" else event.kind
     channel_id = m_channels.event_channel_id(server_id, key, binding)
@@ -150,6 +170,12 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
                 embed.set_footer(text=footer[:2048])
             if thumbnail := _render(style.get("thumbnail"), url_values):
                 embed.set_thumbnail(url=thumbnail)
+            field_values = {**(event.custom_captures or {}), **values}
+            for field in style.get("fields") or []:
+                name = _fill(field.get("name"), field_values)
+                value = _fill(field.get("value"), field_values)
+                if name and value:
+                    embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
             await CHAT_RELAY.post_embed(channel, embed, username=username, avatar_url=avatar)
         elif username or avatar:
             await CHAT_RELAY.post_plain(channel, text, username=username, avatar_url=avatar)

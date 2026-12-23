@@ -135,9 +135,9 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    async def deliver(self, binding_extra=None, pattern="re:^boss (.+)$", **fields):
+    async def deliver(self, binding_extra=None, pattern="re:^boss (.+)$", line="boss Ender", **fields):
         d = dialect([trigger(pattern=pattern, message="{1} on {server}", **fields)])
-        event = parse_line(d, "boss Ender")
+        event = parse_line(d, line)
         await m_chat.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
 
     async def test_embed_goes_to_the_chat_channel_with_the_server_name(self):
@@ -145,6 +145,22 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         channel, embed = self.relay.post_embed.await_args.args
         self.assertIs(channel, self.chat)
         self.assertEqual((embed.description, embed.colour.value), ("Ender on My Server", 0x112233))
+
+    async def test_embed_fields_fill_from_the_line_and_skip_missing_values(self):
+        await self.deliver(
+            pattern="re:^boss (?P<reporter>\\S+) (?P<reporter_steamid>\\S+) (?P<map>\\S+)$",
+            line="boss Ender STEAM_0:1:2 de_dust2",
+            embed_style={"fields": [
+                {"name": "Map", "value": "{map}", "inline": True},
+                {"name": "Reporter", "value": "**{reporter}**\\n{reporter_steamid}", "inline": False},
+                {"name": "Server IP", "value": "{server_ip}", "inline": False},
+            ]},
+        )
+        _, embed = self.relay.post_embed.await_args.args
+        self.assertEqual([field.name for field in embed.fields], ["Map", "Reporter"])
+        self.assertEqual(embed.fields[0].value, "de_dust2")
+        self.assertTrue(embed.fields[0].inline)
+        self.assertEqual(embed.fields[1].value, "**Ender**\nSTEAM_0:1:2")
 
     async def test_embed_style_and_webhook_identity_are_rendered(self):
         await self.deliver(pattern="re:^boss (?P<player>.+)$",

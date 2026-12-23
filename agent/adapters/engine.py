@@ -82,6 +82,7 @@ class GameEvent:
     custom_destination: str = "chat"
     custom_style: dict | None = None  # embed title, footer and thumbnail templates
     custom_webhook: dict | None = None  # webhook name and icon templates
+    custom_captures: dict | None = None  # the named captures of the matching line
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,19 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
         except regex.error:
             continue
     return compiled
+
+
+def _embed_style(value: object) -> dict:
+    """Embed title, footer, thumbnail and fields, sanitized; fields are {name, value, inline}."""
+    style = _text_fields(value, ("title", "footer", "thumbnail"))
+    fields = value.get("fields") if isinstance(value, dict) else None
+    kept = []
+    for item in (fields if isinstance(fields, list) else [])[:25]:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("value"), str):
+            kept.append({"name": item["name"][:256], "value": item["value"][:1024], "inline": bool(item.get("inline", False))})
+    if kept:
+        style["fields"] = kept
+    return style
 
 
 def _text_fields(value: object, keys: tuple[str, ...]) -> dict:
@@ -275,7 +289,7 @@ def build_dialect(data: dict) -> Dialect:
         except (TypeError, ValueError):
             priority = 0
         config = {
-            "embed_style": _text_fields(item.get("embed_style"), ("title", "footer", "thumbnail")),
+            "embed_style": _embed_style(item.get("embed_style")),
             "webhook": _text_fields(item.get("webhook"), ("name", "icon")),
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
@@ -396,6 +410,7 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
         return GameEvent(
             "custom", player=(groups.get("player") or None), message=rendered, raw=cleaned, custom_id=config["id"],
+            custom_captures={key: value for key, value in groups.items() if value is not None},
             custom_format=config["format"], custom_color=config["color"],
             custom_cooldown=config["cooldown"], custom_name=config["name"],
             custom_destination=config["destination"],

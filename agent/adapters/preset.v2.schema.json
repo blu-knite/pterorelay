@@ -78,7 +78,21 @@
             "title": {"type": "string", "maxLength": 256},
             "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
             "footer": {"type": "string", "maxLength": 256},
-            "thumbnail": {"type": "string", "maxLength": 500}
+            "thumbnail": {"type": "string", "maxLength": 500},
+            "fields": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "value"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "maxLength": 256},
+                  "value": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "inline": {"type": "boolean"}
+                }
+              }
+            }
           }
         },
         "webhook": {
