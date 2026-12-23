@@ -147,7 +147,8 @@ def event_sender(binding: dict, key: str) -> dict | None:
 
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = (event.custom_name or "custom") if event.kind == "custom" else event.kind
-    channel_id = m_channels.event_channel_id(server_id, key, binding)
+    channel_key = "server_status" if event.kind in ("server_ready", "server_stop") else key
+    channel_id = m_channels.event_channel_id(server_id, channel_key, binding)
     channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
     if not isinstance(channel, discord.TextChannel):
         logger.warning("Game event %s for %s dropped: channel %s unavailable", key, server_id, channel_id)
