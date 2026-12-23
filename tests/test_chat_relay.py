@@ -18,7 +18,7 @@ from adapters.engine import GameEvent
 from adapters.registry import resolve
 from chat_relay import event_color, webhook_username
 
-from config_helpers import install_default_config
+from config_helpers import install_default_config, temp_config
 
 install_default_config()
 
