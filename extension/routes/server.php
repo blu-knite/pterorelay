@@ -95,6 +95,7 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->event_colors = $decode($binding->event_colors);
         $binding->disabled_features = $decode($binding->disabled_features) ?? [];
         $binding->event_channels = $decode($binding->event_channels);
+        $binding->event_senders = $decode($binding->event_senders);
         $binding->chat_enabled = (bool) $binding->chat_enabled;
         // Only a hint for the Game dropdown; nothing is stored until the user saves the integration.
         $binding->suggested_adapter = $binding->game_adapter === null && is_array($binding->adapters)
@@ -128,6 +129,11 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'disabled_features.*' => ['string', 'distinct', 'in:chat_out,colors_out,chat_in,join_leave,death,advancements,server_messages,server_status'],
         'event_channels' => ['sometimes', 'nullable', 'array:chat,join,leave,death,advancement,broadcast,server_status'],
         'event_channels.*' => ['nullable', 'string', 'regex:/^\\d{1,20}$/'],
+        'event_senders' => ['sometimes', 'nullable', 'array:join,leave,death,advancement,broadcast,server_status'],
+        'event_senders.*' => ['nullable', 'array:mode,name,icon'],
+        'event_senders.*.mode' => ['required', 'in:bot,webhook'],
+        'event_senders.*.name' => ['nullable', 'string', 'max:80'],
+        'event_senders.*.icon' => ['nullable', 'string', 'max:500', 'url:https'],
         'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url'],
         'adapter_config.out' => ['sometimes', 'array:template,style,escape,max_length,label,strip'],
         'adapter_config.out.strip' => ['sometimes', 'nullable', 'string', 'max:32'],
@@ -163,6 +169,17 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     // to another customer in the same Discord server. Without any channel the UI warns instead.
     $resolvedChannel = $binding->integration_channel_id;
     $eventChannels = array_filter($data['event_channels'] ?? [], fn ($channel): bool => $channel !== null && $channel !== '');
+    $eventSenders = [];
+    foreach ($data['event_senders'] ?? [] as $event => $sender) {
+        if (($sender['mode'] ?? 'bot') !== 'webhook') {
+            continue; // the bot is the default; only webhook identities are stored
+        }
+        $eventSenders[$event] = [
+            'mode' => 'webhook',
+            'name' => trim((string) ($sender['name'] ?? '')) ?: null,
+            'icon' => trim((string) ($sender['icon'] ?? '')) ?: null,
+        ];
+    }
     foreach ($eventChannels as $channel) {
         abort_unless(
             DB::table('ext_pterorelay_discord_channels')
@@ -215,6 +232,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'event_channels' => $eventChannels === [] ? null : json_encode($eventChannels, JSON_THROW_ON_ERROR),
+        'event_senders' => $eventSenders === [] ? null : json_encode($eventSenders, JSON_THROW_ON_ERROR),
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
     ]);

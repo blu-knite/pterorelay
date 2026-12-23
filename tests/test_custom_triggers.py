@@ -162,6 +162,21 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(embed.fields[0].inline)
         self.assertEqual(embed.fields[1].value, "**Ender**\nSTEAM_0:1:2")
 
+    async def test_built_in_event_can_be_sent_by_webhook_with_name_and_icon(self):
+        binding = fake_binding(dialect([]), event_senders={
+            "join": {"mode": "webhook", "name": "{server} Bot", "icon": "https://img.example/bot.png"}})
+        event = SimpleNamespace(kind="join", player="Ender", message=None, custom_name=None)
+        await m_chat.deliver_game_event("abcd1234", binding, event)
+        self.assertEqual(self.relay.post_embed.await_args.kwargs["username"], "My Server Bot")
+        self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/bot.png")
+
+    async def test_built_in_event_is_sent_as_the_bot_by_default(self):
+        binding = fake_binding(dialect([]))
+        event = SimpleNamespace(kind="join", player="Ender", message=None, custom_name=None)
+        await m_chat.deliver_game_event("abcd1234", binding, event)
+        self.relay.post_event.assert_awaited_once()
+        self.relay.post_embed.assert_not_awaited()
+
     async def test_embed_style_and_webhook_identity_are_rendered(self):
         await self.deliver(pattern="re:^boss (?P<player>.+)$",
             color="#112233",
