@@ -151,6 +151,24 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
             await m_console.relay_server_console("abcd1234", [binding()])
         client.logs.assert_not_awaited()
 
+    async def test_server_lifecycle_events_use_the_server_status_channel(self):
+        channel = discord.TextChannel.__new__(discord.TextChannel)
+        relay = SimpleNamespace(post_event=AsyncMock())
+        looked_up = []
+        config = binding(
+            chat_channel_id="555", notification_channel_id="777",
+            event_channels={"server_status": "999"},
+        )
+        with (
+            temp_config({}),
+            patch.object(m_client.bot, "get_channel", lambda channel_id: looked_up.append(str(channel_id)) or channel),
+            patch.object(m_chat, "CHAT_RELAY", relay),
+        ):
+            await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_ready"))
+            await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_stop"))
+        self.assertEqual(looked_up, ["999", "999"])
+        self.assertEqual(relay.post_event.await_count, 2)
+
     async def test_chat_event_uses_webhook_identity(self):
         channel = discord.TextChannel.__new__(discord.TextChannel)
         relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock())
