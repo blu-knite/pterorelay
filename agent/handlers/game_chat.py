@@ -138,6 +138,13 @@ def _fill(template: object, values: dict) -> str | None:
     return text or None
 
 
+def event_sender(binding: dict, key: str) -> dict | None:
+    """The webhook identity set in the panel for this event, or None when it is sent as the bot."""
+    senders = binding.get("event_senders")
+    entry = senders.get(key) if isinstance(senders, dict) else None
+    return entry if isinstance(entry, dict) and entry.get("mode") == "webhook" else None
+
+
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = (event.custom_name or "custom") if event.kind == "custom" else event.kind
     channel_id = m_channels.event_channel_id(server_id, key, binding)
@@ -203,7 +210,20 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         text = translate("chat.death" if message else "chat.death_plain", locale, {"player": player, "message": message})
     else:
         text = translate(f"chat.{event.kind}", locale, {"player": player})
-    await CHAT_RELAY.post_event(channel, text, event_color(event.kind, binding.get("event_colors")))
+    color = event_color(event.kind, binding.get("event_colors"))
+    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
+    sender = event_sender(binding, sender_key)
+    if sender is None:
+        await CHAT_RELAY.post_event(channel, text, color)
+        return
+    server_name = m_access.configured_servers().get(server_id, server_id)
+    values = {"player": event.player or "", "server": server_name, "message": event.message or ""}
+    url_values = {**values, "player": urllib.parse.quote(values["player"], safe="")}
+    username = (_render(sender.get("name"), values) or server_name)[:80]
+    await CHAT_RELAY.post_embed(
+        channel, discord.Embed(description=text[:4000], color=color),
+        username=username, avatar_url=_render(sender.get("icon"), url_values),
+    )
 
 
 # Latest Discord → game failure per server, reported to the panel until a message gets through.
