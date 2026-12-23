@@ -369,6 +369,7 @@ type ExportedSetup = {
     format: 'pterorelay-game'; version: 1; game: string; overrides: AdapterConfig | null;
     event_colors: Partial<Record<EventKey, string>> | null;
     event_channels?: Record<string, string> | null;
+    event_senders?: Record<string, EventSender> | null;
     disabled_features: string[];
 };
 
@@ -441,6 +442,9 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const dirty = chatEnabled !== binding.chat_enabled
         || (adapterId || null) !== binding.game_adapter
         || JSON.stringify(eventChannelsToSave) !== JSON.stringify(binding.event_channels ?? null)
+        || JSON.stringify(eventSenders) !== JSON.stringify(binding.event_senders ?? {})
+        || JSON.stringify(colors) !== JSON.stringify({ ...EVENT_DEFAULTS, ...(binding.event_colors ?? {}) })
+        || JSON.stringify(form) !== JSON.stringify(advancedFrom(adapter?.defaults ?? {}, binding.adapter_config))
         || JSON.stringify([...disabled].sort()) !== JSON.stringify([...(binding.disabled_features ?? [])].sort());
     const selectAdapter = (id: string) => {
         setAdapterId(id);
@@ -482,6 +486,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setForm(advancedFrom(next.defaults, setup.overrides ?? null));
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
         setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
+        setEventSenders(setup.event_senders && typeof setup.event_senders === 'object' ? setup.event_senders : {});
         setDisabled(Array.isArray(setup.disabled_features) ? setup.disabled_features.filter((item): item is string => typeof item === 'string') : []);
         setShowAdvanced(true);
     };
