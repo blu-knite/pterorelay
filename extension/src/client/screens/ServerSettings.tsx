@@ -66,8 +66,8 @@ const MODULES: ModuleDef[] = [
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
         colors: ['server'], senders: true, channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender }: {
-    module: ModuleDef; enabled: boolean; onToggle: () => void;
+function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender }: {
+    module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
@@ -79,7 +79,7 @@ function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, chan
             <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
                 <h4 className="prelay:font-semibold prelay:text-foreground">{module.title}</h4>
                 <button type="button" role="switch" aria-checked={enabled} aria-label={`${module.title}: ${enabled ? 'on' : 'off'}`}
-                    onClick={onToggle}
+                    onClick={onToggle} disabled={disabled}
                     className={`prelay:relative prelay:h-6 prelay:w-11 prelay:shrink-0 prelay:rounded-full prelay:transition ${enabled ? 'prelay:bg-emerald-500' : 'prelay:bg-muted-foreground/40'}`}>
                     <span className={`prelay:absolute prelay:left-0.5 prelay:top-0.5 prelay:h-5 prelay:w-5 prelay:rounded-full prelay:bg-white prelay:transition ${enabled ? 'prelay:translate-x-5' : ''}`} />
                 </button>
@@ -96,7 +96,7 @@ function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, chan
                             <div key={key} className="prelay:grid prelay:gap-2">
                                 <label className="prelay:grid prelay:gap-1">
                                     <span className="prelay:text-muted-foreground">{label}</span>
-                                    <select className={fieldClass} value={value} onChange={(event) => onChannel(key, event.target.value)}>
+                                    <select className={fieldClass} value={value} disabled={disabled} onChange={(event) => onChannel(key, event.target.value)}>
                                         <option value="">Default (chat channel)</option>
                                         {value && !known && <option value={value}>Unknown channel {value}</option>}
                                         {channels.map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
@@ -106,7 +106,7 @@ function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, chan
                                     <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
                                         <label className="prelay:grid prelay:gap-1">
                                             <span className="prelay:text-muted-foreground">Sent as</span>
-                                            <select className={fieldClass} value={sender.mode ?? 'bot'}
+                                            <select className={fieldClass} value={sender.mode ?? 'bot'} disabled={disabled}
                                                 onChange={(event) => onSender(key, { mode: event.target.value as 'bot' | 'webhook' })}>
                                                 <option value="bot">Bot</option>
                                                 <option value="webhook">Webhook (name and icon)</option>
@@ -114,9 +114,9 @@ function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, chan
                                         </label>
                                         {sender.mode === 'webhook' && (
                                             <>
-                                                <input className={fieldClass} maxLength={80} placeholder="Name (blank uses the server name)"
+                                                <input className={fieldClass} disabled={disabled} maxLength={80} placeholder="Name (blank uses the server name)"
                                                     value={sender.name ?? ''} onChange={(event) => onSender(key, { name: event.target.value })} />
-                                                <input className={fieldClass} maxLength={500} placeholder="Icon URL (https, optional)"
+                                                <input className={fieldClass} disabled={disabled} maxLength={500} placeholder="Icon URL (https, optional)"
                                                     value={sender.icon ?? ''} onChange={(event) => onSender(key, { icon: event.target.value })} />
                                             </>
                                         )}
@@ -127,7 +127,7 @@ function ModuleCard({ module, enabled, onToggle, colors, onColor, channels, chan
                     })}
                     {module.colors.map((key) => (
                         <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
-                            <input type="color" value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
+                            <input type="color" disabled={disabled} value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
                             {key} colour
                         </label>
                     ))}
