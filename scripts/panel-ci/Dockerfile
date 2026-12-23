@@ -12,7 +12,7 @@ RUN set -eux; \
     install-php-extensions gd; \
     install-php-extensions posix; \
     install-php-extensions pcntl; \
-    install-php-extensions --redis:enable-redis-phpser=no redis
+    install-php-extensions redis
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 # The test MySQL container uses a self-signed certificate.
 RUN echo "memory_limit=-1" > /usr/local/etc/php/conf.d/memory.ini \
