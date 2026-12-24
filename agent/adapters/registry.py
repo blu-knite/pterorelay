@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from adapters import validation
-from adapters.event_model import to_legacy
+from adapters.event_model import DEFAULT_MESSAGES, to_legacy
 from adapters.engine import Dialect, dialect_for
 
 logger = logging.getLogger("ptero-bot.adapters")
@@ -34,10 +34,50 @@ def get_preset(adapter_id: str | None) -> dict | None:
     return presets().get(adapter_id or "")
 
 
+def with_event_overrides(preset: dict, overrides: dict | None) -> dict | None:
+    """Turn the panel's embed overrides (``events``) into the overrides the engine merges.
+
+    An override replaces an event's embed style (title, colour, footer, thumbnail, fields). An event
+    the preset runs as a custom trigger keeps its pattern and message. A built-in event becomes a
+    custom trigger with its pattern, and its built-in pattern is switched off so it is not posted twice.
+    Chat keeps its own options (Game to Discord), so it is not overridden here.
+    """
+    if not isinstance(overrides, dict) or not isinstance(overrides.get("events"), dict):
+        return overrides
+    rest = {key: value for key, value in overrides.items() if key != "events"}
+    inbound = dict(rest.get("in") or {})
+    patterns = dict(inbound.get("patterns") or {})
+    triggers = list(inbound.get("custom_triggers") or [])
+    preset_inbound = preset.get("in") or {}
+    preset_patterns = preset_inbound.get("patterns") or {}
+    preset_triggers = {item.get("id") for item in preset_inbound.get("custom_triggers") or [] if isinstance(item, dict)}
+    for event_id, change in overrides["events"].items():
+        style = change.get("embed_style") if isinstance(change, dict) else None
+        if not isinstance(event_id, str) or event_id == "chat" or not isinstance(style, dict):
+            continue
+        trigger = {
+            "id": event_id, "name": event_id, "format": "embed",
+            "embed_style": {key: style[key] for key in ("title", "footer", "thumbnail", "fields") if style.get(key)},
+            "color": style.get("color") or None,
+        }
+        if event_id not in preset_triggers:
+            if event_id not in preset_patterns:
+                continue
+            trigger["pattern"] = preset_patterns[event_id]
+            trigger["message"] = DEFAULT_MESSAGES.get(event_id, "{line}")
+            patterns[event_id] = None  # the built-in path must not post this event as well
+        triggers.append(trigger)
+    inbound["patterns"] = patterns
+    inbound["custom_triggers"] = triggers
+    return {**rest, "in": inbound}
+
+
 def resolve(adapter_id: str | None, overrides: dict | None = None) -> Dialect | None:
     """Dialect for a binding, or ``None`` when no game integration is selected."""
     preset = get_preset(adapter_id)
-    return dialect_for(preset, overrides) if preset is not None else None
+    if preset is None:
+        return None
+    return dialect_for(preset, with_event_overrides(preset, overrides))
 
 
 _EVENT_LISTS: dict[str, list[dict]] = {}

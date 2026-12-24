@@ -58,5 +58,32 @@ class EventCardTests(unittest.TestCase):
         self.assertTrue(event_enabled(binding, join))
 
 
+class EventOverrideTests(unittest.TestCase):
+    def test_override_changes_an_embed_event_style_only(self):
+        from adapters.registry import resolve
+        overrides = {"events": {"calladmin": {"embed_style": {
+            "title": "Edited", "color": "#123456", "footer": "x",
+            "fields": [{"name": "Map", "value": "{map}", "inline": True}]}}}}
+        dialect = resolve("counter-strike-1-6", overrides)
+        config = next(cfg for cfg, _ in dialect.custom_triggers if cfg["id"] == "calladmin")
+        self.assertEqual(config["color"], "#123456")
+        self.assertEqual(config["embed_style"]["title"], "Edited")
+        self.assertEqual(config["embed_style"]["fields"], [{"name": "Map", "value": "{map}", "inline": True}])
+
+    def test_override_of_a_built_in_event_moves_it_to_an_embed_without_double_posting(self):
+        from adapters.registry import resolve
+        dialect = resolve("source", {"events": {"join": {"embed_style": {"title": "Joined", "color": "#00FF00"}}}})
+        kinds = {kind for kind, _ in dialect.patterns}
+        self.assertNotIn("join", kinds)
+        config = next(cfg for cfg, _ in dialect.custom_triggers if cfg["id"] == "join")
+        self.assertEqual((config["format"], config["color"], config["embed_style"]["title"]), ("embed", "#00FF00", "Joined"))
+        self.assertIsNotNone(config.get("message"))
+
+    def test_chat_is_not_overridden_here(self):
+        from adapters.registry import resolve
+        dialect = resolve("source", {"events": {"chat": {"embed_style": {"title": "x"}}}})
+        self.assertIn("chat", {kind for kind, _ in dialect.patterns})
+
+
 if __name__ == "__main__":
     unittest.main()
