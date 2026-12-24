@@ -12,6 +12,12 @@ def preset(adapter_id):
     return resolve(adapter_id)
 
 
+
+def captured(event):
+    """The message as the line said it. A preset event renders its own template into event.message."""
+    return (event.custom_captures or {}).get("message") if event.custom_format is not None else event.message
+
+
 class RegistryTests(unittest.TestCase):
     def test_catalog_lists_presets_with_capabilities(self):
         items = {item["id"]: item for item in catalog()}
@@ -143,7 +149,7 @@ class MinecraftJavaParsingTests(unittest.TestCase):
     def test_leave_death_ready(self):
         self.assertEqual(self.parse("[12:00:00] [Server thread/INFO]: Steve left the game").kind, "leave")
         death = self.parse("[12:00:00] [Server thread/INFO]: Steve was slain by Zombie")
-        self.assertEqual((death.kind, death.message), ("death", "was slain by Zombie"))
+        self.assertEqual((death.kind, captured(death)), ("death", "was slain by Zombie"))
         self.assertEqual(self.parse('[12:00:00] [Server thread/INFO]: Done (3.2s)! For help, type "help"').kind, "server_ready")
 
     def test_irrelevant_and_echoed_lines_are_ignored(self):
@@ -156,12 +162,12 @@ class ServerMessageTests(unittest.TestCase):
     def test_minecraft_say_advancement_and_stop(self):
         dialect = preset("minecraft-java")
         say = parse_line(dialect, "[12:00:00] [Server thread/INFO]: [Server] Restart in 5 minutes")
-        self.assertEqual((say.kind, say.player, say.message), ("broadcast", "Server", "Restart in 5 minutes"))
+        self.assertEqual((say.kind, say.player, captured(say)), ("broadcast", "Server", "Restart in 5 minutes"))
         player_say = parse_line(dialect, "[23:17:24] [Server thread/INFO] [minecraft/MinecraftServer]: [Saco] aaaa")
-        self.assertEqual((player_say.kind, player_say.player, player_say.message), ("broadcast", "Saco", "aaaa"))
+        self.assertEqual((player_say.kind, player_say.player, captured(player_say)), ("broadcast", "Saco", "aaaa"))
         self.assertEqual(parse_line(dialect, "[12:00:00] [Server thread/INFO]: [Not Secure] <Saco> hi").kind, "chat")
         advancement = parse_line(dialect, "[12:00:00] [Server thread/INFO]: Steve has made the advancement [Stone Age]")
-        self.assertEqual((advancement.kind, advancement.player, advancement.message), ("advancement", "Steve", "Stone Age"))
+        self.assertEqual((advancement.kind, advancement.player, captured(advancement)), ("advancement", "Steve", "Stone Age"))
         self.assertEqual(parse_line(dialect, "[12:00:00] [Server thread/INFO]: Stopping the server").kind, "server_stop")
         self.assertIn("server_messages", dialect.capabilities)
         self.assertIn("advancements", dialect.capabilities)
@@ -329,7 +335,9 @@ class RealConsoleLineTests(unittest.TestCase):
 
     def kinds(self, preset_id, lines):
         dialect = preset(preset_id)
-        return [(event.kind, event.player, event.message) if (event := parse_line(dialect, line)) else None for line in lines]
+        return [(event.kind, event.player, captured(event)) if (event := parse_line(dialect, line)) else None for line in lines]
+
+
 
     def test_minecraft_26_3_system_chat_labels(self):
         # MCDReforged#430, Ketbome/minepanel#289, and3rn3t/minecraft#79

@@ -210,11 +210,8 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     $eventSenders = [];
     foreach ($data['event_senders'] ?? [] as $event => $sender) {
         abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
-        if (($sender['mode'] ?? 'bot') !== 'webhook') {
-            continue; // the bot is the default; only webhook identities are stored
-        }
         $eventSenders[$event] = [
-            'mode' => 'webhook',
+            'mode' => ($sender['mode'] ?? 'bot') === 'webhook' ? 'webhook' : 'bot',
             'name' => trim((string) ($sender['name'] ?? '')) ?: null,
             'icon' => trim((string) ($sender['icon'] ?? '')) ?: null,
         ];

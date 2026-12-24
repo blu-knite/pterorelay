@@ -29,11 +29,10 @@ class CapabilityTests(unittest.TestCase):
         for capability in ("chat_out", "chat_in", "join_leave"):
             self.assertIn(capability, caps)
 
-    def test_cs16_chat_stays_on_the_built_in_chat_path(self):
+    def test_cs16_chat_is_a_custom_event_like_every_other(self):
         legacy = to_legacy(json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8")))
-        self.assertIn("chat", legacy["in"]["patterns"])
-        ids = [trigger["id"] for trigger in legacy["in"]["custom_triggers"]]
-        self.assertNotIn("chat", ids)
+        self.assertNotIn("chat", legacy["in"]["patterns"])
+        self.assertIn("chat", [trigger["id"] for trigger in legacy["in"]["custom_triggers"]])
 
 
 class EventCardTests(unittest.TestCase):
@@ -82,7 +81,8 @@ class EventOverrideTests(unittest.TestCase):
     def test_chat_is_not_overridden_here(self):
         from adapters.registry import resolve
         dialect = resolve("source", {"events": {"chat": {"embed_style": {"title": "x"}}}})
-        self.assertIn("chat", {kind for kind, _ in dialect.patterns})
+        chat = next(config for config, _ in dialect.custom_triggers if config["id"] == "chat")
+        self.assertEqual(chat["format"], "plain")
 
 
 class ChatPatternTests(unittest.TestCase):
@@ -95,7 +95,8 @@ class ChatPatternTests(unittest.TestCase):
     def test_cs16_chat_is_read_with_colour_codes_removed(self):
         from adapters.engine import parse_line
         event = parse_line(self.cs_dialect(), self.CS_LINE)
-        self.assertEqual((event.kind, event.player, event.message), ("chat", "[DEV][OWNER] ~INFIT ^| blu_knite", "hiwurhgo"))
+        self.assertEqual((event.kind, event.player, event.custom_captures["message"]),
+                         ("chat", "[DEV][OWNER] ~INFIT ^| blu_knite", "hiwurhgo"))
 
     def test_cs16_team_chat_is_not_logged(self):
         from adapters.engine import parse_line
@@ -107,14 +108,14 @@ class ChatPatternTests(unittest.TestCase):
         from adapters.engine import parse_line
         dialect = self.cs_dialect({"chat_pattern": r"^CHAT (?P<player>\S+) (?P<message>.*)$"})
         event = parse_line(dialect, "CHAT Ada hello there")
-        self.assertEqual((event.player, event.message), ("Ada", "hello there"))
+        self.assertEqual((event.player, event.custom_captures["message"]), ("Ada", "hello there"))
 
     def test_an_invalid_panel_chat_pattern_falls_back_to_the_preset(self):
         from adapters.engine import parse_line
         for bad in ("^no groups$", "^(?P<player>(unclosed$"):
             with self.subTest(pattern=bad):
                 event = parse_line(self.cs_dialect({"chat_pattern": bad}), self.CS_LINE)
-                self.assertEqual(event.message, "hiwurhgo")
+                self.assertEqual(event.custom_captures["message"], "hiwurhgo")
 
 
 if __name__ == "__main__":

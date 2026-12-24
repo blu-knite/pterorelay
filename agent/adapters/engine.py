@@ -82,7 +82,7 @@ class GameEvent:
     rank: str | None = None
     raw: str = ""
     custom_id: str | None = None
-    custom_format: str = "embed"
+    custom_format: str | None = None  # set for custom triggers only
     custom_color: str | None = None
     custom_cooldown: float = 0
     custom_name: str | None = None
@@ -127,7 +127,7 @@ class Dialect:
         if {"server_ready", "server_stop"} & kinds:
             caps.add("server_status")
         for config, _ in self.custom_triggers:
-            caps.update(MODULE_OF_EVENT.get(config.get("id"), ()))
+            caps.update(MODULE_OF_EVENT.get(config.get("name") or config.get("id"), ()))
         return frozenset(caps)
 
     @property
@@ -426,13 +426,23 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         if match is None:
             continue
         groups = match.groupdict()
+        name = config.get("name") or config.get("id")
+        raw_player = (groups.get("player") or "").strip() or None
+        raw_message = (groups.get("message") or "").strip() or None
+        if (name == "chat" and (not raw_player or not raw_message)) or (name == "broadcast" and not raw_message):
+            continue
+        if name == "advancement" and not raw_player:
+            continue
+        if name in ("chat", "broadcast") and raw_message and is_relay_echo(dialect, raw_message):
+            return None
         values = {str(index + 1): escape_markup(value or "") for index, value in enumerate(match.groups())}
         values.update({key: escape_markup(value or "") for key, value in groups.items()})
         values.update({"line": escape_markup(cleaned), "server": "{server}"})
         template = config["message"]
         rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
         return GameEvent(
-            "custom", player=(groups.get("player") or None), message=rendered, raw=cleaned, custom_id=config["id"],
+            (config.get("name") if config.get("name") in EVENT_KINDS else "custom"),
+            player=(groups.get("player") or None), message=rendered, raw=cleaned, custom_id=config["id"],
             custom_captures={key: value for key, value in groups.items() if value is not None},
             custom_format=config["format"], custom_color=config["color"],
             custom_cooldown=config["cooldown"], custom_name=config["name"],

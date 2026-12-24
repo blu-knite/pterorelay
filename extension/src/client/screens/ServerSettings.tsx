@@ -78,7 +78,7 @@ const MODULES: ModuleDef[] = [
 function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
-    channels: { discord_id: string; name: string }[];
+    channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
@@ -100,7 +100,6 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
                     {module.channels.map(({ key, label }) => {
                         const value = channelValues[key] ?? '';
-                        const known = channels.some((channel) => channel.discord_id === value);
                         const sender = senders[key] ?? {};
                         return (
                             <div key={key} className="prelay:grid prelay:gap-2">
@@ -108,8 +107,7 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                                     <span className="prelay:text-muted-foreground">{label}</span>
                                     <select className={fieldClass} value={value} disabled={disabled} onChange={(event) => onChannel(key, event.target.value)}>
                                         <option value="">Default (chat channel)</option>
-                                        {value && !known && <option value={value}>Unknown channel {value}</option>}
-                                        {channels.map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                                        {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
                                     </select>
                                 </label>
                                 {module.senders && (
@@ -203,7 +201,7 @@ function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
 function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn, style, overridden, onStyle, onStyleReset, chatPattern, onChatPattern }: {
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
-    channels: { discord_id: string; name: string }[];
+    channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
@@ -213,9 +211,12 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
     const isChat = event.id === 'chat';
     const colorKey = BUILTIN_COLOR[event.id];
     const value = channelValues[event.id] ?? '';
-    const known = channels.some((channel) => channel.discord_id === value);
     const sender = senders[event.id] ?? {};
     const title = style.title || humanEventName(event.id);
+    const channelName = value && channels.some((channel) => channel.discord_id === value)
+        ? channels.find((channel) => channel.discord_id === value)?.name : 'chat channel';
+    const senderMode = sender.mode ?? (event.webhook ? 'webhook' : 'bot');
+    const summary = [isChat ? 'Game chat' : event.embed ? 'Embed' : 'Plain message', channelName ?? 'chat channel', isChat ? (chatIn.sender === 'bot' ? 'Bot' : 'Player identity') : senderMode === 'webhook' ? 'Webhook' : 'Bot'].join(' · ');
     const fields = style.fields ?? [];
     const setField = (index: number, patch: Partial<{ name: string; value: string; inline: boolean }>) =>
         onStyle({ fields: fields.map((field, position) => (position === index ? { ...field, ...patch } : field)) });
@@ -224,7 +225,7 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
             <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
                 <div className="prelay:grid">
                     <h4 className="prelay:font-semibold prelay:text-foreground">{title}</h4>
-                    <span className="prelay:text-xs prelay:text-muted-foreground">{event.embed ? 'Embed' : 'Plain message'}{overridden ? ' · edited for this server' : ''}</span>
+                    <span className="prelay:text-xs prelay:text-muted-foreground">{summary}{overridden ? ' · edited for this server' : ''}</span>
                 </div>
                 <button type="button" role="switch" aria-checked={enabled} aria-label={`${title}: ${enabled ? 'on' : 'off'}`}
                     onClick={onToggle} disabled={disabled}
@@ -291,8 +292,7 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
                             <span className="prelay:text-muted-foreground">Channel</span>
                             <select className={fieldClass} value={value} disabled={disabled} onChange={(change) => onChannel(event.id, change.target.value)}>
                                 <option value="">Default (chat channel)</option>
-                                {value && !known && <option value={value}>Unknown channel {value}</option>}
-                                {channels.map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                                {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
                             </select>
                         </label>
                     )}
@@ -300,7 +300,7 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
                         <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
                             <label className="prelay:grid prelay:gap-1">
                                 <span className="prelay:text-muted-foreground">Sent as</span>
-                                <select className={fieldClass} value={sender.mode ?? 'bot'} disabled={disabled}
+                                <select className={fieldClass} value={sender.mode ?? (event.webhook ? 'webhook' : 'bot')} disabled={disabled}
                                     onChange={(change) => onSender(event.id, { mode: change.target.value as 'bot' | 'webhook' })}>
                                     <option value="bot">Bot</option>
                                     <option value="webhook">Webhook (name and icon)</option>
@@ -316,7 +316,7 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
                             )}
                         </div>
                     )}
-                    {colorKey && (
+                    {colorKey && event.embed && (
                         <label className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
                             <input type="color" disabled={disabled} value={colors[colorKey]} onChange={(change) => onColor(colorKey, change.target.value.toUpperCase())} />
                             {colorKey} colour
@@ -622,7 +622,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [eventStyles, setEventStyles] = useState<Record<string, EventStyle>>(binding.adapter_config?.events ?? {});
     const [chatPattern, setChatPattern] = useState<string>(binding.adapter_config?.chat_pattern ?? '');
     const [eventSenders, setEventSenders] = useState<Record<string, EventSender>>(binding.event_senders ?? {});
-    const eventSendersToSave = Object.fromEntries(Object.entries(eventSenders).filter(([, sender]) => sender.mode === 'webhook'));
+    const eventSendersToSave = Object.fromEntries(Object.entries(eventSenders).filter(([, sender]) => sender.mode !== undefined));
     const eventSendersPayload = Object.keys(eventSendersToSave).length ? eventSendersToSave : null;
     const [chatIn, setChatIn] = useState<ChatInOptions>({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', ...(binding.chat_in_options ?? {}) } as ChatInOptions);
     const eventChannelsToSave = Object.keys(eventChannels).some((key) => eventChannels[key])

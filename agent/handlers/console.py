@@ -83,7 +83,7 @@ async def relay_console_lines(
                 continue
             if not m_chat.event_enabled(binding, event):
                 continue
-            if event.kind == "custom":
+            if event.custom_format is not None and event.kind != "chat":
                 key = (server_id, str(binding.get("id", "")), event.custom_id or "")
                 now = time.monotonic()
                 last_text, last_at = m_chat.CUSTOM_TRIGGER_LAST_TEXT.get(key, ("", float("-inf")))

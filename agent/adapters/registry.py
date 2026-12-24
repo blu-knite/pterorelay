@@ -77,7 +77,10 @@ def with_event_overrides(preset: dict, overrides: dict | None) -> dict | None:
             patterns[event_id] = None  # the built-in path must not post this event as well
         triggers.append(trigger)
     if isinstance(chat_pattern, str) and _valid_chat_pattern(chat_pattern.strip()):
-        patterns["chat"] = chat_pattern.strip()
+        if "chat" in preset_triggers:
+            triggers.append({"id": "chat", "name": "chat", "pattern": chat_pattern.strip()})  # merged by id
+        else:
+            patterns["chat"] = chat_pattern.strip()
     inbound["patterns"] = patterns
     inbound["custom_triggers"] = triggers
     return {**rest, "in": inbound}

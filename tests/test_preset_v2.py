@@ -46,11 +46,11 @@ class MigrationTests(unittest.TestCase):
 
 
 class EventTests(unittest.TestCase):
-    def test_plain_core_event_stays_on_the_built_in_path(self):
+    def test_plain_core_event_is_a_plain_custom_trigger(self):
         legacy = to_legacy(base_v2({"join": {"pattern": "^join$"}}))
-        self.assertEqual(legacy["in"]["patterns"], {"join": "^join$"})
-        self.assertEqual(legacy["in"]["custom_triggers"], [])
-
+        self.assertNotIn("join", legacy["in"]["patterns"])
+        trigger = legacy["in"]["custom_triggers"][0]
+        self.assertEqual((trigger["id"], trigger["name"], trigger["format"]), ("join", "join", "plain"))
     def test_customised_core_event_becomes_a_custom_trigger(self):
         legacy = to_legacy(base_v2({"join": {"pattern": "^j$", "embed": True,
                                              "embed_style": {"color": "#57F287"}}}))
