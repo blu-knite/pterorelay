@@ -170,6 +170,15 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.relay.post_embed.await_args.kwargs["username"], "My Server Bot")
         self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/bot.png")
 
+    async def test_game_chat_can_be_sent_by_the_bot(self):
+        self.relay.post_bot = AsyncMock()
+        self.relay.post_chat = AsyncMock()
+        binding = fake_binding(dialect([]), chat_in_options={"sender": "bot"})
+        await m_chat.deliver_game_event("abcd1234", binding,
+                                        SimpleNamespace(kind="chat", player="Ender", message="hi", rank=None))
+        self.assertEqual(self.relay.post_bot.await_args.kwargs["text"], "**Ender:** hi")
+        self.relay.post_chat.assert_not_awaited()
+
     async def test_game_chat_defaults_to_the_player_identity_and_plain_text(self):
         self.relay.post_chat = AsyncMock()
         event = SimpleNamespace(kind="chat", player="Ender", message="hi", rank=None)

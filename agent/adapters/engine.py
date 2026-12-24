@@ -104,6 +104,7 @@ class Dialect:
     line_prefixes: tuple[regex.Pattern, ...] = field(default=(), compare=False)
     custom_triggers: tuple[tuple[dict, regex.Pattern], ...] = field(default=(), compare=False)
     status_query: tuple | None = field(default=None, compare=False)
+    strip_codes: regex.Pattern | None = field(default=None, compare=False)
 
     @property
     def capabilities(self) -> frozenset[str]:
@@ -251,6 +252,16 @@ def parse_status(dialect: Dialect, lines: list[str]) -> tuple[int, int | None] |
     return None
 
 
+def _compile_optional(value: object) -> regex.Pattern | None:
+    """A regex from the preset, or None when it is missing or invalid."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return regex.compile(value)
+    except regex.error:
+        return None
+
+
 def _line_prefixes(value: object) -> tuple[regex.Pattern, ...]:
     if value == "auto":
         return tuple(regex.compile(source) for source in AUTO_PREFIXES)
@@ -320,6 +331,7 @@ def build_dialect(data: dict) -> Dialect:
         patterns=tuple(patterns),
         ignore=ignore,
         line_prefixes=_line_prefixes(inbound.get("line_prefix")),
+        strip_codes=_compile_optional(inbound.get("strip_codes")),
         custom_triggers=tuple(custom_triggers),
         status_query=_status_query(inbound.get("status")),
     )
@@ -371,6 +383,8 @@ def clean_line(dialect: Dialect, line: str) -> str:
     line = line[:MAX_LINE_LENGTH].rstrip("\r\n").rsplit("\r", 1)[-1]
     if dialect.inbound.get("strip_ansi", True):
         line = ANSI_RE.sub("", line)
+    if dialect.strip_codes is not None:
+        line = dialect.strip_codes.sub("", line)
     for prefix in dialect.line_prefixes:
         match = _search(prefix, line)
         stripped = line[:match.start()] + line[match.end():] if match else line

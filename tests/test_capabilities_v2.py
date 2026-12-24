@@ -85,5 +85,37 @@ class EventOverrideTests(unittest.TestCase):
         self.assertIn("chat", {kind for kind, _ in dialect.patterns})
 
 
+class ChatPatternTests(unittest.TestCase):
+    CS_LINE = '[Chat] &x03[DEV][OWNER] &x04~INFIT ^| blu_knite &x01: &x03hiwurhgo'
+
+    def cs_dialect(self, overrides=None):
+        from adapters.registry import resolve
+        return resolve("counter-strike-1-6", overrides)
+
+    def test_cs16_chat_is_read_with_colour_codes_removed(self):
+        from adapters.engine import parse_line
+        event = parse_line(self.cs_dialect(), self.CS_LINE)
+        self.assertEqual((event.kind, event.player, event.message), ("chat", "[DEV][OWNER] ~INFIT ^| blu_knite", "hiwurhgo"))
+
+    def test_cs16_team_chat_is_not_logged(self):
+        from adapters.engine import parse_line
+        for team in ("Terrorist", "Counter-Terrorist", "Spectator"):
+            with self.subTest(team=team):
+                self.assertIsNone(parse_line(self.cs_dialect(), f"[Chat] ({team}) &x03Ada &x01: &x03ok"))
+
+    def test_panel_chat_pattern_replaces_the_preset_pattern(self):
+        from adapters.engine import parse_line
+        dialect = self.cs_dialect({"chat_pattern": r"^CHAT (?P<player>\S+) (?P<message>.*)$"})
+        event = parse_line(dialect, "CHAT Ada hello there")
+        self.assertEqual((event.player, event.message), ("Ada", "hello there"))
+
+    def test_an_invalid_panel_chat_pattern_falls_back_to_the_preset(self):
+        from adapters.engine import parse_line
+        for bad in ("^no groups$", "^(?P<player>(unclosed$"):
+            with self.subTest(pattern=bad):
+                event = parse_line(self.cs_dialect({"chat_pattern": bad}), self.CS_LINE)
+                self.assertEqual(event.message, "hiwurhgo")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -135,12 +135,14 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_senders.*.mode' => ['required', 'in:bot,webhook'],
         'event_senders.*.name' => ['nullable', 'string', 'max:80'],
         'event_senders.*.icon' => ['nullable', 'string', 'max:500', 'url:https'],
-        'chat_in_options' => ['sometimes', 'nullable', 'array:format,template,title,color'],
+        'chat_in_options' => ['sometimes', 'nullable', 'array:format,template,title,color,sender'],
+        'chat_in_options.sender' => ['sometimes', 'nullable', 'in:webhook,bot'],
         'chat_in_options.format' => ['sometimes', 'nullable', 'in:plain,embed'],
         'chat_in_options.template' => ['sometimes', 'nullable', 'string', 'max:500'],
         'chat_in_options.title' => ['sometimes', 'nullable', 'string', 'max:256'],
         'chat_in_options.color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
-        'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url,events'],
+        'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url,events,chat_pattern'],
+        'adapter_config.chat_pattern' => ['sometimes', 'nullable', 'string', 'max:500'],
         'adapter_config.events' => ['sometimes', 'nullable', 'array'],
         'adapter_config.events.*' => ['array:title,color,footer,thumbnail,fields'],
         'adapter_config.events.*.title' => ['sometimes', 'nullable', 'string', 'max:256'],
@@ -192,9 +194,11 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     $format = $data['chat_in_options']['format'] ?? 'plain';
     $title = trim((string) ($data['chat_in_options']['title'] ?? ''));
     $color = $data['chat_in_options']['color'] ?? null;
-    if ($format === 'embed' || ($template !== '' && $template !== '{message}')) {
+    $sender = $data['chat_in_options']['sender'] ?? 'webhook';
+    if ($format === 'embed' || $sender === 'bot' || ($template !== '' && $template !== '{message}')) {
         $chatInOptions = json_encode(array_filter([
             'format' => $format,
+            'sender' => $sender,
             'template' => $template !== '' ? $template : '{message}',
             'title' => $title !== '' ? $title : null,
             'color' => $color,

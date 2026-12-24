@@ -6,70 +6,146 @@
   "notes": "GoldSrc HLDS with AMX Mod X. Supports player chat, connections, plmenu actions, AMXBans, CallAdmin and LiveAC logs.",
   "status": "likely",
   "match": {
-    "eggs": ["counter strike 1.6", "counter-strike 1.6", "cs 1.6", "cstrike", "goldsrc", "hlds", "valve", "amx mod x", "amxx"],
-    "images": ["cs16", "counter-strike"]
+    "eggs": [
+      "counter strike 1.6",
+      "counter-strike 1.6",
+      "cs 1.6",
+      "cstrike",
+      "goldsrc",
+      "hlds",
+      "valve",
+      "amx mod x",
+      "amxx"
+    ],
+    "images": [
+      "cs16",
+      "counter-strike"
+    ]
   },
-  "out": {"template": "say {line}", "style": "plain", "escape": "double_quotes", "strip": ";\"", "max_length": 200},
+  "out": {
+    "template": "say {line}",
+    "style": "plain",
+    "escape": "double_quotes",
+    "strip": ";\"",
+    "max_length": 200
+  },
   "in": {
     "strip_ansi": true,
     "line_prefix": "^L \\d{2}/\\d{2}/\\d{4} - \\d{2}:\\d{2}:\\d{2}:\\s*",
-    "status": {"command": "status", "pattern": "^players\\s*:\\s*(?P<count>\\d+)", "timeout": 3}
+    "status": {
+      "command": "status",
+      "pattern": "^players\\s*:\\s*(?P<count>\\d+)",
+      "timeout": 3
+    },
+    "strip_codes": "&x[0-9A-Fa-f]{2}"
   },
   "events": {
     "chat": {
-      "pattern": "^\"(?P<player>[^\"<]+)<\\d+><(?!BOT>)[^>]*><[^>]*>\" say(?:_team)? \"(?P<message>.*)\"$",
-      "enabled": true, "embed": false, "message": "**{player}:** {message}"
+      "pattern": "^\\[Chat\\]\\s+(?!\\((?:Terrorist|Counter-Terrorist|Spectator)\\))(?P<player>.+?)\\s+:\\s+(?P<message>.*)$",
+      "enabled": true,
+      "embed": false,
+      "message": "**{player}:** {message}"
     },
     "join": {
       "pattern": "^\"(?P<player>[^\"<]+)<\\d+><(?!BOT>)[^>]*><[^>]*>\" entered the game$",
-      "enabled": true, "embed": false, "message": "**{player}** joined the server."
+      "enabled": true,
+      "embed": false,
+      "message": "**{player}** joined the server."
     },
     "leave": {
       "pattern": "^\"(?P<player>[^\"<]+)<\\d+><(?!BOT>)[^>]*><[^>]*>\" disconnected",
-      "enabled": true, "embed": false, "message": "**{player}** left the server."
+      "enabled": true,
+      "embed": false,
+      "message": "**{player}** left the server."
     },
     "slap": {
       "pattern": "^\\[plmenu\\.amxx\\]\\s+Cmd:\\s*\"(?P<admin>[^\"<]+)<\\d+><(?P<admin_steamid>[^>]*)><(?P<admin_team>[^>]*)>\"\\s+slap with (?P<damage>\\d+) damage\\s+\"(?P<target>[^\"<]+)<\\d+><(?P<target_steamid>[^>]*)><(?P<target_team>[^>]*)>\"$",
-      "enabled": true, "embed": true, "message": "**{admin}** slapped **{target}** for **{damage} damage**.",
-      "embed_style": {"title": "Player Slapped", "color": "#E6A23C", "footer": "Counter-Strike 1.6 | AMX Mod X"}
+      "enabled": true,
+      "embed": true,
+      "message": "**{admin}** slapped **{target}** for **{damage} damage**.",
+      "embed_style": {
+        "title": "Player Slapped",
+        "color": "#E6A23C",
+        "footer": "Counter-Strike 1.6 | AMX Mod X"
+      }
     },
     "slay": {
       "pattern": "^\\[plmenu\\.amxx\\]\\s+(?:Cmd|Slay):\\s*\"(?P<admin>[^\"<]+)<\\d+><(?P<admin_steamid>[^>]*)><(?P<admin_team>[^>]*)>\"\\s+slay\\s+\"(?P<target>[^\"<]+)<\\d+><(?P<target_steamid>[^>]*)><(?P<target_team>[^>]*)>\"$",
-      "enabled": true, "embed": true, "message": "**{admin}** slayed **{target}**.",
-      "embed_style": {"title": "Player Slayed", "color": "#E74C3C", "footer": "Counter-Strike 1.6 | AMX Mod X"}
+      "enabled": true,
+      "embed": true,
+      "message": "**{admin}** slayed **{target}**.",
+      "embed_style": {
+        "title": "Player Slayed",
+        "color": "#E74C3C",
+        "footer": "Counter-Strike 1.6 | AMX Mod X"
+      }
     },
     "kick": {
       "pattern": "^\\[plmenu\\.amxx\\]\\s+(?:Kick|Cmd):\\s*\"(?P<admin>[^\"<]+)<\\d+><(?P<admin_steamid>[^>]*)><(?P<admin_team>[^>]*)>\"\\s+kick\\s+\"(?P<target>[^\"<]+)<\\d+><(?P<target_steamid>[^>]*)><(?P<target_team>[^>]*)>\"$",
-      "enabled": true, "embed": true, "message": "**{admin}** kicked **{target}** from the server.",
-      "embed_style": {"title": "Player Kicked", "color": "#E67E22", "footer": "Counter-Strike 1.6 | AMX Mod X"}
+      "enabled": true,
+      "embed": true,
+      "message": "**{admin}** kicked **{target}** from the server.",
+      "embed_style": {
+        "title": "Player Kicked",
+        "color": "#E67E22",
+        "footer": "Counter-Strike 1.6 | AMX Mod X"
+      }
     },
     "admin_chat": {
       "pattern": "^\\[(?P<command>amx_tsay|amx_asay|amx_achat)\\]\\s+(?P<player>.*?):\\s+(?P<message>.*)$",
-      "enabled": true, "embed": false, "message": "**{command} | {player}:** {message}"
+      "enabled": true,
+      "embed": false,
+      "message": "**{command} | {player}:** {message}"
     },
     "calladmin": {
       "pattern": "^\\[call_admin\\.amxx\\]\\s+\\[CallAdmin\\]\\s+(?P<details>.*)$",
-      "enabled": true, "embed": true, "message": "{details}",
+      "enabled": true,
+      "embed": true,
+      "message": "{details}",
       "embed_style": {
         "title": "Call Admin Report",
         "color": "#16D900",
         "footer": "CS:1.6 Admin System",
         "fields": [
-          {"name": "Map", "value": "{map}", "inline": false},
-          {"name": "Server IP", "value": "{server_ip}", "inline": false},
-          {"name": "Reporter", "value": "**{reporter}**\\n{reporter_steamid}", "inline": false}
+          {
+            "name": "Map",
+            "value": "{map}",
+            "inline": false
+          },
+          {
+            "name": "Server IP",
+            "value": "{server_ip}",
+            "inline": false
+          },
+          {
+            "name": "Reporter",
+            "value": "**{reporter}**\\n{reporter_steamid}",
+            "inline": false
+          }
         ]
       }
     },
     "amxbans": {
       "pattern": "^\\[amxbans_main\\.amxx\\]\\s+(?:\\[AMXBans\\]\\s+)?(?P<details>.*)$",
-      "enabled": true, "embed": true, "message": "{details}",
-      "embed_style": {"title": "AMXBans | Ban Log", "color": "#E74C3C", "footer": "Counter-Strike 1.6 | AMXBans"}
+      "enabled": true,
+      "embed": true,
+      "message": "{details}",
+      "embed_style": {
+        "title": "AMXBans | Ban Log",
+        "color": "#E74C3C",
+        "footer": "Counter-Strike 1.6 | AMXBans"
+      }
     },
     "liveac": {
       "pattern": "^\\[LiveAC\\]\\s+(?P<details>.*)$",
-      "enabled": true, "embed": true, "message": "{details}",
-      "embed_style": {"title": "LiveAC Detection", "color": "#C0392B", "footer": "Counter-Strike 1.6 | LiveAC"}
+      "enabled": true,
+      "embed": true,
+      "message": "{details}",
+      "embed_style": {
+        "title": "LiveAC Detection",
+        "color": "#C0392B",
+        "footer": "Counter-Strike 1.6 | LiveAC"
+      }
     }
   }
 }
