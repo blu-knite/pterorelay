@@ -123,9 +123,14 @@ def chat_in_options(binding: dict) -> dict:
     stored = binding.get("chat_in_options")
     stored = stored if isinstance(stored, dict) else {}
     template = stored.get("template")
+    sender = "bot" if stored.get("sender") == "bot" else "webhook"
+    template = template[:500] if isinstance(template, str) and "{message}" in template else "{message}"
+    if sender == "bot" and template == "{message}":
+        template = "**{player}:** {message}"  # the bot needs the name in the text
     return {
         "format": stored.get("format") if stored.get("format") in ("plain", "embed") else "plain",
-        "template": template[:500] if isinstance(template, str) and "{message}" in template else "{message}",
+        "sender": sender,
+        "template": template,
         "title": stored.get("title") or None,
         "color": stored.get("color") or None,
     }
@@ -216,7 +221,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             if dialect.avatar_url and event.player else None
         )
         options = chat_in_options(binding)
-        if options["format"] == "embed" or options["template"] != "{message}":
+        if options["sender"] == "bot" or options["format"] == "embed" or options["template"] != "{message}":
             values = {
                 "player": discord.utils.escape_markdown(event.player or ""),
                 "message": discord.utils.escape_markdown(event.message or ""),
@@ -226,12 +231,18 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             text = (_render(options["template"], values) or "")[:4000]
             if not text:
                 return
+            bot = options["sender"] == "bot"
             if options["format"] == "embed":
                 color = parse_hex(options["color"]) or event_color("chat", binding.get("event_colors"))
                 embed = discord.Embed(description=text, color=color)
                 if title := _render(options["title"], values):
                     embed.title = title[:256]
-                await CHAT_RELAY.post_embed(channel, embed, username=webhook_username(event.player, event.rank), avatar_url=avatar)
+                if bot:
+                    await CHAT_RELAY.post_bot(channel, embed=embed)
+                else:
+                    await CHAT_RELAY.post_embed(channel, embed, username=webhook_username(event.player, event.rank), avatar_url=avatar)
+            elif bot:
+                await CHAT_RELAY.post_bot(channel, text=text)
             else:
                 await CHAT_RELAY.post_chat_text(channel, event.player, text, rank=event.rank, avatar_url=avatar)
             return

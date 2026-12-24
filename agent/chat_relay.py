@@ -91,6 +91,12 @@ class ChatRelay:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    async def post_bot(self, channel: discord.TextChannel, *, text: str | None = None, embed: discord.Embed | None = None) -> None:
+        """Send as the bot itself, not through the webhook."""
+        content = sanitize(text, 1800) if text else None
+        if content or embed is not None:
+            await channel.send(content, embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
     async def post_chat_text(
         self, channel: discord.TextChannel, player: str, text: str, *, rank: str | None = None,
         avatar_url: str | None = None,

@@ -29,6 +29,7 @@
         "strip_ansi": {"type": "boolean"},
         "line_prefix": {"anyOf": [{"const": "auto"}, {"type": "string", "maxLength": 500}]},
         "ignore": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 500}},
+        "strip_codes": {"type": "string", "maxLength": 200},
         "status": {
           "type": "object",
           "additionalProperties": false,
