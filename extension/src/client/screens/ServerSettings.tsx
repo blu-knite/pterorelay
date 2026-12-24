@@ -664,6 +664,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         || JSON.stringify(form) !== JSON.stringify(advancedFrom(adapter?.defaults ?? {}, binding.adapter_config))
         || JSON.stringify(eventStyles) !== JSON.stringify(binding.adapter_config?.events ?? {})
         || chatPattern.trim() !== (binding.adapter_config?.chat_pattern ?? '').trim()
+        || JSON.stringify(chatIn) !== JSON.stringify({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', ...(binding.chat_in_options ?? {}) })
         || JSON.stringify([...disabled].sort()) !== JSON.stringify([...(binding.disabled_features ?? [])].sort());
     const selectAdapter = (id: string) => {
         setAdapterId(id);
