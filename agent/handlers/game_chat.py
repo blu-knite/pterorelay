@@ -55,6 +55,13 @@ def feature_enabled(binding: dict | None, feature: str) -> bool:
     return binding is None or feature not in (binding.get("disabled_features") or [])
 
 
+def event_enabled(binding: dict | None, event) -> bool:
+    """Built-in events need their feature and their own switch on. Custom events need their own switch."""
+    if event.kind == "custom":
+        return feature_enabled(binding, event.custom_name or "")
+    return feature_enabled(binding, EVENT_FEATURES.get(event.kind, event.kind)) and feature_enabled(binding, event.kind)
+
+
 def chat_bindings(server_id: str) -> list[dict]:
     """Agent bindings of a server that relay chat into a configured channel."""
     return [

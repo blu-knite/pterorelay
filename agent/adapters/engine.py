@@ -24,6 +24,13 @@ logger = logging.getLogger("ptero-bot.adapters")
 # backtracking pattern (ReDoS) only fails that pattern instead of freezing the agent.
 PATTERN_TIMEOUT = 0.05
 
+# Which panel module an event belongs to. A version 2 event that the engine runs as a custom
+# trigger still shows its module.
+MODULE_OF_EVENT = {
+    "chat": ("chat_in",), "join": ("join_leave",), "leave": ("join_leave",), "death": ("death",),
+    "advancement": ("advancements",), "broadcast": ("server_messages",),
+    "server_ready": ("server_status",), "server_stop": ("server_status",),
+}
 EVENT_KINDS = ("broadcast", "chat", "join", "leave", "advancement", "death", "server_ready", "server_stop")
 # Custom triggers: what a trigger may post, and where. Captured game text is untrusted, so it is
 # escaped before it goes into the template (a player called `[x](http://...)` stays plain text).
@@ -118,6 +125,8 @@ class Dialect:
             caps.add("advancements")
         if {"server_ready", "server_stop"} & kinds:
             caps.add("server_status")
+        for config, _ in self.custom_triggers:
+            caps.update(MODULE_OF_EVENT.get(config.get("id"), ()))
         return frozenset(caps)
 
     @property

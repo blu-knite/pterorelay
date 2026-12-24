@@ -49,7 +49,7 @@ def to_legacy(data: dict) -> dict:
         if not isinstance(pattern, str):
             continue
         style = event.get("embed_style") or {}
-        if name in EVENT_KINDS and not _has_extras(event):
+        if name in EVENT_KINDS and (name == "chat" and not event.get("embed") or not _has_extras(event)):
             patterns[name] = pattern
             continue
         embed = bool(event.get("embed"))

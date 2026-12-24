@@ -1,0 +1,89 @@
+import json
+import unittest
+
+from adapters.engine import dialect_for
+from adapters.event_model import to_legacy
+from adapters.registry import PRESET_DIR
+
+import config_helpers  # noqa: F401 (keeps the repo's .env and config.json untouched)
+
+SOURCE_V2 = {
+    "version": 2, "id": "source", "name": "Source", "out": {"template": "say {line}"}, "in": {},
+    "events": {
+        "chat": {"pattern": "^\"(?P<player>.{1,64}?)<\\d+><[^>]*><[^>]*>\" say(?:_team)? \"(?P<message>.*)\"$"},
+        "join": {"pattern": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" entered the game$"},
+        "leave": {"pattern": "^\"(?P<player>.{1,64}?)<\\d+><(?!BOT>)[^>]*><[^>]*>\" disconnected"},
+        "broadcast": {"pattern": "^\"Console<0><Console><Console>\" say \"(?P<message>.*)\"$"},
+    },
+}
+
+
+class CapabilityTests(unittest.TestCase):
+    def test_source_v2_shows_every_module_its_events_need(self):
+        caps = dialect_for(to_legacy(SOURCE_V2)).capabilities
+        self.assertEqual(caps, {"chat_out", "chat_in", "join_leave", "server_messages"})
+
+    def test_cs16_shows_chat_and_join_leave_although_they_are_custom_triggers(self):
+        data = json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))
+        caps = dialect_for(to_legacy(data)).capabilities
+        for capability in ("chat_out", "chat_in", "join_leave"):
+            self.assertIn(capability, caps)
+
+    def test_cs16_chat_stays_on_the_built_in_chat_path(self):
+        legacy = to_legacy(json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8")))
+        self.assertIn("chat", legacy["in"]["patterns"])
+        ids = [trigger["id"] for trigger in legacy["in"]["custom_triggers"]]
+        self.assertNotIn("chat", ids)
+
+
+class EventCardTests(unittest.TestCase):
+    def test_catalog_lists_every_event_with_its_format(self):
+        from adapters.registry import catalog
+        cs = next(item for item in catalog() if item["id"] == "counter-strike-1-6")
+        events = {event["id"]: event for event in cs["events"]}
+        self.assertTrue(events["calladmin"]["embed"])
+        self.assertEqual([field["name"] for field in events["calladmin"]["embed_style"]["fields"]],
+                         ["Map", "Server IP", "Reporter"])
+        self.assertFalse(events["join"]["embed"])
+        self.assertIn("admin_chat", events)
+
+    def test_a_switch_stops_only_its_own_event(self):
+        from adapters.engine import parse_line
+        from handlers.game_chat import event_enabled
+        dialect = dialect_for(to_legacy(json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))))
+        slap = parse_line(dialect, '[plmenu.amxx] Cmd: "Ada<3><STEAM_1:0:1><CT>" slap with 10 damage "Bob<4><STEAM_1:0:2><T>"')
+        join = parse_line(dialect, '"Bob<4><STEAM_1:0:2><T>" entered the game')
+        binding = {"disabled_features": ["slap"]}
+        self.assertFalse(event_enabled(binding, slap))
+        self.assertTrue(event_enabled(binding, join))
+
+
+class EventOverrideTests(unittest.TestCase):
+    def test_override_changes_an_embed_event_style_only(self):
+        from adapters.registry import resolve
+        overrides = {"events": {"calladmin": {"embed_style": {
+            "title": "Edited", "color": "#123456", "footer": "x",
+            "fields": [{"name": "Map", "value": "{map}", "inline": True}]}}}}
+        dialect = resolve("counter-strike-1-6", overrides)
+        config = next(cfg for cfg, _ in dialect.custom_triggers if cfg["id"] == "calladmin")
+        self.assertEqual(config["color"], "#123456")
+        self.assertEqual(config["embed_style"]["title"], "Edited")
+        self.assertEqual(config["embed_style"]["fields"], [{"name": "Map", "value": "{map}", "inline": True}])
+
+    def test_override_of_a_built_in_event_moves_it_to_an_embed_without_double_posting(self):
+        from adapters.registry import resolve
+        dialect = resolve("source", {"events": {"join": {"embed_style": {"title": "Joined", "color": "#00FF00"}}}})
+        kinds = {kind for kind, _ in dialect.patterns}
+        self.assertNotIn("join", kinds)
+        config = next(cfg for cfg, _ in dialect.custom_triggers if cfg["id"] == "join")
+        self.assertEqual((config["format"], config["color"], config["embed_style"]["title"]), ("embed", "#00FF00", "Joined"))
+        self.assertIsNotNone(config.get("message"))
+
+    def test_chat_is_not_overridden_here(self):
+        from adapters.registry import resolve
+        dialect = resolve("source", {"events": {"chat": {"embed_style": {"title": "x"}}}})
+        self.assertIn("chat", {kind for kind, _ in dialect.patterns})
+
+
+if __name__ == "__main__":
+    unittest.main()
