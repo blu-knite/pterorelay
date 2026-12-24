@@ -402,6 +402,7 @@ type ExportedSetup = {
     event_colors: Partial<Record<EventKey, string>> | null;
     event_channels?: Record<string, string> | null;
     event_senders?: Record<string, EventSender> | null;
+    chat_in_options?: Partial<ChatInOptions> | null;
     disabled_features: string[];
 };
 
@@ -520,6 +521,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
         setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
         setEventSenders(setup.event_senders && typeof setup.event_senders === 'object' ? setup.event_senders : {});
+        setChatIn({ format: 'plain', template: '{message}', title: '', color: '#57F287', ...(setup.chat_in_options ?? {}) } as ChatInOptions);
         setDisabled(Array.isArray(setup.disabled_features) ? setup.disabled_features.filter((item): item is string => typeof item === 'string') : []);
         setShowAdvanced(true);
     };
