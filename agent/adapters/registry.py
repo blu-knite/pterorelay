@@ -26,6 +26,7 @@ def presets() -> dict[str, dict]:
         for problem in validation.check_preset(data):
             logger.warning("Preset %s: %s", path.name, problem)
         loaded[str(data["id"])] = to_legacy(data)  # the engine reads the version 1 shape
+        _EVENT_LISTS[str(data["id"])] = event_list(data)
     return loaded
 
 
@@ -37,6 +38,27 @@ def resolve(adapter_id: str | None, overrides: dict | None = None) -> Dialect | 
     """Dialect for a binding, or ``None`` when no game integration is selected."""
     preset = get_preset(adapter_id)
     return dialect_for(preset, overrides) if preset is not None else None
+
+
+_EVENT_LISTS: dict[str, list[dict]] = {}
+
+
+def event_list(preset: dict) -> list[dict]:
+    """Every event of a version 2 preset, with the format the panel shows for it."""
+    events = []
+    for event_id, event in (preset.get("events") or {}).items():
+        if not isinstance(event, dict):
+            continue
+        style = event.get("embed_style") if isinstance(event.get("embed_style"), dict) else None
+        events.append({
+            "id": event_id,
+            "enabled": event.get("enabled", True) is not False,
+            "embed": bool(event.get("embed")),
+            "message": event.get("message") or None,
+            "embed_style": style or None,
+            "webhook": event.get("webhook") if isinstance(event.get("webhook"), dict) and event.get("webhook") else None,
+        })
+    return events
 
 
 def catalog() -> list[dict]:
@@ -54,6 +76,7 @@ def catalog() -> list[dict]:
             "capabilities": sorted(dialect.capabilities),
             "defaults": {key: preset[key] for key in ("out", "in", "avatar_url") if key in preset},
             "match": match_keywords(preset),
+            "events": _EVENT_LISTS.get(preset["id"], []),
         })
     return items
 

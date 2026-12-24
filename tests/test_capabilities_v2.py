@@ -36,5 +36,27 @@ class CapabilityTests(unittest.TestCase):
         self.assertNotIn("chat", ids)
 
 
+class EventCardTests(unittest.TestCase):
+    def test_catalog_lists_every_event_with_its_format(self):
+        from adapters.registry import catalog
+        cs = next(item for item in catalog() if item["id"] == "counter-strike-1-6")
+        events = {event["id"]: event for event in cs["events"]}
+        self.assertTrue(events["calladmin"]["embed"])
+        self.assertEqual([field["name"] for field in events["calladmin"]["embed_style"]["fields"]],
+                         ["Map", "Server IP", "Reporter"])
+        self.assertFalse(events["join"]["embed"])
+        self.assertIn("admin_chat", events)
+
+    def test_a_switch_stops_only_its_own_event(self):
+        from adapters.engine import parse_line
+        from handlers.game_chat import event_enabled
+        dialect = dialect_for(to_legacy(json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))))
+        slap = parse_line(dialect, '[plmenu.amxx] Cmd: "Ada<3><STEAM_1:0:1><CT>" slap with 10 damage "Bob<4><STEAM_1:0:2><T>"')
+        join = parse_line(dialect, '"Bob<4><STEAM_1:0:2><T>" entered the game')
+        binding = {"disabled_features": ["slap"]}
+        self.assertFalse(event_enabled(binding, slap))
+        self.assertTrue(event_enabled(binding, join))
+
+
 if __name__ == "__main__":
     unittest.main()

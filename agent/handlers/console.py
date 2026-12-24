@@ -81,7 +81,7 @@ async def relay_console_lines(
             if not tracker.plausible(event):
                 logger.debug("Console %s line dropped: %s is not online, so it is not a /say", server_id, event.player)
                 continue
-            if event.kind != "custom" and not m_chat.feature_enabled(binding, m_chat.EVENT_FEATURES.get(event.kind, event.kind)):
+            if not m_chat.event_enabled(binding, event):
                 continue
             if event.kind == "custom":
                 key = (server_id, str(binding.get("id", "")), event.custom_id or "")

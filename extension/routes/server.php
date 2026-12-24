@@ -127,10 +127,10 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_colors' => ['present', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         'disabled_features' => ['present', 'nullable', 'array', 'max:20'],
-        'disabled_features.*' => ['string', 'distinct', 'in:chat_out,colors_out,chat_in,join_leave,death,advancements,server_messages,server_status'],
-        'event_channels' => ['sometimes', 'nullable', 'array:chat,join,leave,death,advancement,broadcast,server_status'],
+        'disabled_features.*' => ['string', 'distinct', 'regex:/^[a-z][a-z0-9_]{0,31}$/'],
+        'event_channels' => ['sometimes', 'nullable', 'array'],
         'event_channels.*' => ['nullable', 'string', 'regex:/^\\d{1,20}$/'],
-        'event_senders' => ['sometimes', 'nullable', 'array:join,leave,death,advancement,broadcast,server_status'],
+        'event_senders' => ['sometimes', 'nullable', 'array'],
         'event_senders.*' => ['nullable', 'array:mode,name,icon'],
         'event_senders.*.mode' => ['required', 'in:bot,webhook'],
         'event_senders.*.name' => ['nullable', 'string', 'max:80'],
@@ -191,6 +191,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     }
     $eventSenders = [];
     foreach ($data['event_senders'] ?? [] as $event => $sender) {
+        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
         if (($sender['mode'] ?? 'bot') !== 'webhook') {
             continue; // the bot is the default; only webhook identities are stored
         }
@@ -199,6 +200,9 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
             'name' => trim((string) ($sender['name'] ?? '')) ?: null,
             'icon' => trim((string) ($sender['icon'] ?? '')) ?: null,
         ];
+    }
+    foreach (array_keys($eventChannels) as $event) {
+        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
     }
     foreach ($eventChannels as $channel) {
         abort_unless(
