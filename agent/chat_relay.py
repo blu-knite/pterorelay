@@ -91,6 +91,15 @@ class ChatRelay:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    async def post_chat_text(
+        self, channel: discord.TextChannel, player: str, text: str, *, rank: str | None = None,
+        avatar_url: str | None = None,
+    ) -> None:
+        """Game chat with its template already applied. The caller escaped the player's values."""
+        content = sanitize(text, 1800)
+        if content:
+            await self._send_as(channel, content=content, username=webhook_username(player, rank), avatar_url=avatar_url)
+
     async def _send_as(
         self, channel: discord.TextChannel, *, content: str | None = None, embed: discord.Embed | None = None,
         username: str | None = None, avatar_url: str | None = None,

@@ -10,7 +10,7 @@ import urllib.parse
 from i18n import translate
 from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
-from chat_relay import ChatRelay, discord_message_text, event_color
+from chat_relay import ChatRelay, discord_message_text, event_color, parse_hex, webhook_username
 
 from utils import channels as m_channels
 from utils import state as m_state
@@ -108,7 +108,20 @@ async def on_message(message: discord.Message):
             pass
 
 
-_TEMPLATE_FIELD = re.compile(r"\{(player|server|message)\}")
+_TEMPLATE_FIELD = re.compile(r"\{(player|server|message|rank)\}")
+
+
+def chat_in_options(binding: dict) -> dict:
+    """How game chat is posted to Discord: plain or embed, and the message template (must keep {message})."""
+    stored = binding.get("chat_in_options")
+    stored = stored if isinstance(stored, dict) else {}
+    template = stored.get("template")
+    return {
+        "format": stored.get("format") if stored.get("format") in ("plain", "embed") else "plain",
+        "template": template[:500] if isinstance(template, str) and "{message}" in template else "{message}",
+        "title": stored.get("title") or None,
+        "color": stored.get("color") or None,
+    }
 
 
 def _render(template: object, values: dict) -> str | None:
@@ -195,6 +208,26 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             dialect.avatar_url.replace("{player}", urllib.parse.quote(event.player, safe=""))
             if dialect.avatar_url and event.player else None
         )
+        options = chat_in_options(binding)
+        if options["format"] == "embed" or options["template"] != "{message}":
+            values = {
+                "player": discord.utils.escape_markdown(event.player or ""),
+                "message": discord.utils.escape_markdown(event.message or ""),
+                "server": discord.utils.escape_markdown(m_access.configured_servers().get(server_id, server_id)),
+                "rank": discord.utils.escape_markdown(event.rank or ""),
+            }
+            text = (_render(options["template"], values) or "")[:4000]
+            if not text:
+                return
+            if options["format"] == "embed":
+                color = parse_hex(options["color"]) or event_color("chat", binding.get("event_colors"))
+                embed = discord.Embed(description=text, color=color)
+                if title := _render(options["title"], values):
+                    embed.title = title[:256]
+                await CHAT_RELAY.post_embed(channel, embed, username=webhook_username(event.player, event.rank), avatar_url=avatar)
+            else:
+                await CHAT_RELAY.post_chat_text(channel, event.player, text, rank=event.rank, avatar_url=avatar)
+            return
         await CHAT_RELAY.post_chat(channel, event.player, event.message, rank=event.rank, avatar_url=avatar)
         return
     if event.kind in ("server_ready", "server_stop"):

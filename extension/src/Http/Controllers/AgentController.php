@@ -156,7 +156,7 @@ final readonly class AgentController
             ->when($agent->server_uuid, fn ($query) => $query->where('servers.uuid', '!=', $agent->server_uuid))
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
-                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels', 'binding.event_senders',
+                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
                 DB::raw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as chat_channel_id'),
                 DB::raw('COALESCE(binding.notification_channel_id, guild.notification_channel_id) as notification_channel_id'),
                 // Set in the panel before channels and addresses moved to the bot's settings. The agent
@@ -173,6 +173,7 @@ final readonly class AgentController
                 $binding->disabled_features = self::decodeJson($binding->disabled_features) ?? [];
                 $binding->event_channels = self::decodeJson($binding->event_channels);
                 $binding->event_senders = self::decodeJson($binding->event_senders);
+                $binding->chat_in_options = self::decodeJson($binding->chat_in_options);
                 $binding->chat_enabled = (bool) $binding->chat_enabled;
 
                 return $binding;

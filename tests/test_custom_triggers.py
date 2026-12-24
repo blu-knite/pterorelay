@@ -170,6 +170,35 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.relay.post_embed.await_args.kwargs["username"], "My Server Bot")
         self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/bot.png")
 
+    async def test_game_chat_defaults_to_the_player_identity_and_plain_text(self):
+        self.relay.post_chat = AsyncMock()
+        event = SimpleNamespace(kind="chat", player="Ender", message="hi", rank=None)
+        await m_chat.deliver_game_event("abcd1234", fake_binding(dialect([])), event)
+        self.relay.post_chat.assert_awaited_once()
+
+    async def test_game_chat_can_be_an_embed_with_a_colour_and_title(self):
+        self.relay.post_chat = AsyncMock()
+        binding = fake_binding(dialect([]), chat_in_options={"format": "embed", "title": "Chat", "color": "#112233"})
+        await m_chat.deliver_game_event("abcd1234", binding,
+                                        SimpleNamespace(kind="chat", player="Ender", message="hi *there*", rank=None))
+        _, embed = self.relay.post_embed.await_args.args
+        self.assertEqual(embed.title, "Chat")
+        self.assertEqual(embed.colour.value, 0x112233)
+        self.assertEqual(embed.description, "hi \\*there\\*")
+        self.relay.post_chat.assert_not_awaited()
+
+    async def test_game_chat_template_is_applied_with_escaped_values(self):
+        self.relay.post_chat_text = AsyncMock()
+        binding = fake_binding(dialect([]), chat_in_options={"template": "**{player}:** {message}"})
+        await m_chat.deliver_game_event("abcd1234", binding,
+                                        SimpleNamespace(kind="chat", player="Ender", message="*bold*", rank=None))
+        args = self.relay.post_chat_text.await_args.args
+        self.assertEqual(args[2], "**Ender:** \\*bold\\*")
+
+    async def test_chat_template_without_the_message_falls_back_to_the_default(self):
+        from handlers.game_chat import chat_in_options
+        self.assertEqual(chat_in_options({"chat_in_options": {"template": "{player} said"}})["template"], "{message}")
+
     async def test_built_in_event_is_sent_as_the_bot_by_default(self):
         binding = fake_binding(dialect([]))
         event = SimpleNamespace(kind="join", player="Ender", message=None, custom_name=None)

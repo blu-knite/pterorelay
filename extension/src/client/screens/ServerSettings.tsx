@@ -26,6 +26,8 @@ type Binding = {
     event_channels?: Record<string, string> | null;
     /** Per event: sent by a webhook with this name and icon. Missing means the bot. */
     event_senders?: Record<string, EventSender> | null;
+    /** Game to Discord: plain or embed, and the message template. */
+    chat_in_options?: Partial<ChatInOptions> | null;
     /** Preset matching the server's egg or Docker image, only set while no game is chosen. */
     suggested_adapter?: { id: string; source: 'egg' | 'image'; value: string } | null;
     /** The bot's last heartbeat was within 90 seconds when the page loaded. */
@@ -47,14 +49,15 @@ const EVENT_DEFAULTS: Record<EventKey, string> = {
 /** The modules shown as cards. Only modules the game supports are shown; a module's toggle is its feature. */
 type ModuleDef = {
     feature: string; title: string; description: string;
-    colors: EventKey[]; channels: { key: string; label: string }[]; note?: string; senders?: boolean;
+    colors: EventKey[]; channels: { key: string; label: string }[]; note?: string; senders?: boolean; chatIn?: boolean;
 };
 type EventSender = { mode?: 'bot' | 'webhook'; name?: string; icon?: string };
+type ChatInOptions = { format: 'plain' | 'embed'; template: string; title: string; color: string };
 const MODULES: ModuleDef[] = [
     { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
         colors: [], channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
     { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.",
-        colors: [], channels: [], note: 'Uses the chat channel set under Discord → game.' },
+        colors: [], channels: [], note: 'Uses the chat channel set under Discord → game.', chatIn: true },
     { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.',
         colors: ['join', 'leave'], senders: true, channels: [{ key: 'join', label: 'Join channel' }, { key: 'leave', label: 'Leave channel' }] },
     { feature: 'death', title: 'Deaths', description: 'Post when a player dies.',
@@ -66,14 +69,15 @@ const MODULES: ModuleDef[] = [
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
         colors: ['server'], senders: true, channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender }: {
+function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
+    chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
 }) {
-    const hasOptions = module.colors.length > 0 || module.channels.length > 0;
+    const hasOptions = module.colors.length > 0 || module.channels.length > 0 || Boolean(module.chatIn);
     return (
         <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
             <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
@@ -125,6 +129,34 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                             </div>
                         );
                     })}
+                    {module.chatIn && (
+                        <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
+                            <label className="prelay:grid prelay:gap-1">
+                                <span className="prelay:text-muted-foreground">Format</span>
+                                <select className={fieldClass} value={chatIn.format} disabled={disabled} onChange={(event) => onChatIn({ format: event.target.value as 'plain' | 'embed' })}>
+                                    <option value="plain">Plain message</option>
+                                    <option value="embed">Embed</option>
+                                </select>
+                            </label>
+                            {chatIn.format === 'embed' && (
+                                <>
+                                    <label className="prelay:grid prelay:gap-1">
+                                        <span className="prelay:text-muted-foreground">Embed title (optional)</span>
+                                        <input className={fieldClass} disabled={disabled} maxLength={256} value={chatIn.title} onChange={(event) => onChatIn({ title: event.target.value })} />
+                                    </label>
+                                    <label className="prelay:flex prelay:items-center prelay:gap-2">
+                                        <input type="color" disabled={disabled} value={chatIn.color} onChange={(event) => onChatIn({ color: event.target.value.toUpperCase() })} />
+                                        Embed colour
+                                    </label>
+                                </>
+                            )}
+                            <label className="prelay:grid prelay:gap-1">
+                                <span className="prelay:text-muted-foreground">Message template</span>
+                                <input className={fieldClass} disabled={disabled} maxLength={500} value={chatIn.template} onChange={(event) => onChatIn({ template: event.target.value })} />
+                                <span className="prelay:text-xs prelay:text-muted-foreground">Fields: {'{player}'}, {'{message}'} (required), {'{server}'}, {'{rank}'}. Player names and messages are escaped.</span>
+                            </label>
+                        </div>
+                    )}
                     {module.colors.map((key) => (
                         <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
                             <input type="color" disabled={disabled} value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
@@ -408,6 +440,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [eventSenders, setEventSenders] = useState<Record<string, EventSender>>(binding.event_senders ?? {});
     const eventSendersToSave = Object.fromEntries(Object.entries(eventSenders).filter(([, sender]) => sender.mode === 'webhook'));
     const eventSendersPayload = Object.keys(eventSendersToSave).length ? eventSendersToSave : null;
+    const [chatIn, setChatIn] = useState<ChatInOptions>({ format: 'plain', template: '{message}', title: '', color: '#57F287', ...(binding.chat_in_options ?? {}) } as ChatInOptions);
     const eventChannelsToSave = Object.keys(eventChannels).some((key) => eventChannels[key])
         ? Object.fromEntries(Object.entries(eventChannels).filter(([, value]) => value)) : null;
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
@@ -466,7 +499,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
         const setup: ExportedSetup = {
             format: 'pterorelay-game', version: 1, game: adapter.id, overrides: overridesFrom(adapter.defaults, form),
-            event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, event_senders: eventSendersPayload, disabled_features: disabled,
+            event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, event_senders: eventSendersPayload, chat_in_options: chatIn, disabled_features: disabled,
         };
         const json = JSON.stringify(setup, null, 2);
         const link = document.createElement('a');
@@ -518,6 +551,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 event_colors: Object.keys(changedColors).length ? changedColors : null,
                 event_channels: eventChannelsToSave,
                 event_senders: eventSendersPayload,
+                chat_in_options: chatIn,
                 disabled_features: disabled,
                 // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
                 adapter_config: adapter ? overridesFrom(adapter.defaults, form) : adapterId === binding.game_adapter ? binding.adapter_config : null,
@@ -583,7 +617,8 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         channels={channels} channelValues={eventChannels}
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         senders={eventSenders}
-                        onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))} />
+                        onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
+                        chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))} />
                 ))}
             </div>
             <div><button type="button" className="prelay:w-fit prelay:text-sm prelay:underline prelay:disabled:opacity-50" disabled={saving}
