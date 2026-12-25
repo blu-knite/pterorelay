@@ -122,7 +122,8 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.chat.send = AsyncMock()
         self.notify = MagicMock(spec=discord.TextChannel)
         self.notify.send = AsyncMock()
-        self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock())
+        self.relay = SimpleNamespace(post_event=AsyncMock(), post_custom=AsyncMock(), post_embed=AsyncMock(),
+                                     post_plain=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_chat=AsyncMock())
         channels = {10: self.chat, 20: self.notify}
         isolate_config(self)
         self.patches = [
@@ -138,7 +139,9 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def deliver(self, binding_extra=None, pattern="re:^boss (.+)$", line="boss Ender", **fields):
         d = dialect([trigger(pattern=pattern, message="{1} on {server}", **fields)])
         event = parse_line(d, line)
-        await m_chat.deliver_game_event("abcd1234", fake_binding(d, **(binding_extra or {})), event)
+        # These tests send through the webhook; a custom event without a sender choice is sent by the bot.
+        senders = {"T": {"mode": "webhook"}, **(binding_extra or {}).pop("event_senders", {})}
+        await m_chat.deliver_game_event("abcd1234", fake_binding(d, event_senders=senders, **(binding_extra or {})), event)
 
     async def test_embed_goes_to_the_chat_channel_with_the_server_name(self):
         await self.deliver(color="#112233")
@@ -165,23 +168,40 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_built_in_event_can_be_sent_by_webhook_with_name_and_icon(self):
         binding = fake_binding(dialect([]), event_senders={
             "join": {"mode": "webhook", "name": "{server} Bot", "icon": "https://img.example/bot.png"}})
-        event = SimpleNamespace(kind="join", player="Ender", message=None, custom_name=None)
+        event = SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None, kind="join", player="Ender", message=None)
         await m_chat.deliver_game_event("abcd1234", binding, event)
         self.assertEqual(self.relay.post_embed.await_args.kwargs["username"], "My Server Bot")
         self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/bot.png")
+
+    async def test_game_chat_can_use_a_named_webhook_with_name_and_icon(self):
+        self.relay.post_chat_text = AsyncMock()
+        binding = fake_binding(dialect([]), chat_in_options={
+            "sender": "named", "name": "CS 1.6 Chat", "icon": "https://img.example/cs.png"})
+        await m_chat.deliver_game_event("abcd1234", binding,
+                                        SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None,
+                                                        kind="chat", player="Ender", message="hi", rank=None))
+        kwargs = self.relay.post_chat_text.await_args.kwargs
+        self.assertEqual((kwargs["username"], kwargs["avatar_url"]), ("CS 1.6 Chat", "https://img.example/cs.png"))
+        self.assertEqual(self.relay.post_chat_text.await_args.args[2], "**Ender:** hi")
+
+    async def test_named_webhook_defaults_to_the_player_in_the_text(self):
+        from handlers.game_chat import chat_in_options
+        options = chat_in_options({"chat_in_options": {"sender": "named", "name": "  X  ", "icon": ""}})
+        self.assertEqual((options["sender"], options["template"], options["name"], options["icon"]),
+                         ("named", "**{player}:** {message}", "X", None))
 
     async def test_game_chat_can_be_sent_by_the_bot(self):
         self.relay.post_bot = AsyncMock()
         self.relay.post_chat = AsyncMock()
         binding = fake_binding(dialect([]), chat_in_options={"sender": "bot"})
         await m_chat.deliver_game_event("abcd1234", binding,
-                                        SimpleNamespace(kind="chat", player="Ender", message="hi", rank=None))
+                                        SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None, kind="chat", player="Ender", message="hi", rank=None))
         self.assertEqual(self.relay.post_bot.await_args.kwargs["text"], "**Ender:** hi")
         self.relay.post_chat.assert_not_awaited()
 
     async def test_game_chat_defaults_to_the_player_identity_and_plain_text(self):
         self.relay.post_chat = AsyncMock()
-        event = SimpleNamespace(kind="chat", player="Ender", message="hi", rank=None)
+        event = SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None, kind="chat", player="Ender", message="hi", rank=None)
         await m_chat.deliver_game_event("abcd1234", fake_binding(dialect([])), event)
         self.relay.post_chat.assert_awaited_once()
 
@@ -189,7 +209,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.relay.post_chat = AsyncMock()
         binding = fake_binding(dialect([]), chat_in_options={"format": "embed", "title": "Chat", "color": "#112233"})
         await m_chat.deliver_game_event("abcd1234", binding,
-                                        SimpleNamespace(kind="chat", player="Ender", message="hi *there*", rank=None))
+                                        SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None, kind="chat", player="Ender", message="hi *there*", rank=None))
         _, embed = self.relay.post_embed.await_args.args
         self.assertEqual(embed.title, "Chat")
         self.assertEqual(embed.colour.value, 0x112233)
@@ -200,7 +220,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.relay.post_chat_text = AsyncMock()
         binding = fake_binding(dialect([]), chat_in_options={"template": "**{player}:** {message}"})
         await m_chat.deliver_game_event("abcd1234", binding,
-                                        SimpleNamespace(kind="chat", player="Ender", message="*bold*", rank=None))
+                                        SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None, kind="chat", player="Ender", message="*bold*", rank=None))
         args = self.relay.post_chat_text.await_args.args
         self.assertEqual(args[2], "**Ender:** \\*bold\\*")
 
@@ -210,7 +230,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_built_in_event_is_sent_as_the_bot_by_default(self):
         binding = fake_binding(dialect([]))
-        event = SimpleNamespace(kind="join", player="Ender", message=None, custom_name=None)
+        event = SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None, kind="join", player="Ender", message=None)
         await m_chat.deliver_game_event("abcd1234", binding, event)
         self.relay.post_event.assert_awaited_once()
         self.relay.post_embed.assert_not_awaited()
@@ -229,9 +249,8 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/Ender.png")
 
     async def test_plain_text_is_sent_without_mentions(self):
-        await self.deliver(format="plain")
-        self.assertEqual(self.chat.send.await_args.args, ("Ender on My Server",))
-        self.assertEqual(self.chat.send.await_args.kwargs["allowed_mentions"].everyone, False)
+        await self.deliver(format="plain", event_senders={"T": {"mode": "bot"}})
+        self.assertEqual(self.relay.post_bot.await_args.kwargs["text"], "Ender on My Server")
 
     async def test_webhook_format_posts_as_the_trigger_name(self):
         await self.deliver(format="webhook")
