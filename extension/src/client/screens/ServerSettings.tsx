@@ -5,7 +5,8 @@ type Channel = { discord_id: string; name: string; can_send: boolean; can_webhoo
 type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
 type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification'; color?: string; cooldown?: number; priority?: number }> };
-type EventStyle = { title?: string; color?: string; footer?: string; thumbnail?: string; fields?: { name: string; value: string; inline?: boolean }[] };
+type EmbedField = { name: string; value: string; inline?: boolean };
+type EventStyle = { title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[] };
 type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null; events?: Record<string, EventStyle>; chat_pattern?: string };
 type PresetStatus = 'verified' | 'likely' | 'unverified';
 type AdapterEvent = {
@@ -58,7 +59,8 @@ type ModuleDef = {
     colors: EventKey[]; channels: { key: string; label: string }[]; note?: string; senders?: boolean; chatIn?: boolean;
 };
 type EventSender = { mode?: 'bot' | 'webhook'; name?: string; icon?: string };
-type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot' | 'named'; template: string; title: string; color: string; name: string; icon: string };
+type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot' | 'named'; template: string; title: string; color: string; name: string; icon: string;
+    author_name?: string; author_icon?: string; footer?: string; footer_icon?: string; thumbnail?: string; fields?: EmbedField[] };
 const MODULES: ModuleDef[] = [
     { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
         colors: [], channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
@@ -75,13 +77,14 @@ const MODULES: ModuleDef[] = [
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
         colors: ['server'], senders: true, channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn }: {
+function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn, outTemplate, onOutTemplate }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
+    outTemplate?: string; onOutTemplate?: (value: string) => void;
 }) {
     const hasOptions = module.colors.length > 0 || module.channels.length > 0 || Boolean(module.chatIn);
     return (
@@ -95,6 +98,13 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                 </button>
             </div>
             <p className="prelay:text-sm prelay:text-muted-foreground">{module.description}</p>
+            {module.feature === 'chat_out' && onOutTemplate && (
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Pattern sent to the game</span>
+                    <input className={fieldClass} disabled={disabled} maxLength={1000} value={outTemplate ?? ''} onChange={(change) => onOutTemplate(change.target.value)} />
+                    <span className="prelay:text-xs prelay:text-muted-foreground">{'Fields: {username}, {content}, {author}, {message}, {label}, {role}, {line}. Empty uses the preset\'s.'}</span>
+                </label>
+            )}
             <details className="prelay:text-sm">
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
@@ -147,6 +157,67 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
     );
 }
 
+/** Every embed option: author, title, colour, footer, thumbnail and fields. Used by events and game chat. */
+function EmbedEditor({ value, onChange, disabled, showReset, onReset }: {
+    value: EventStyle; onChange: (patch: Partial<EventStyle>) => void; disabled?: boolean;
+    showReset?: boolean; onReset?: () => void;
+}) {
+    const fields = value.fields ?? [];
+    const setField = (index: number, patch: Partial<EmbedField>) =>
+        onChange({ fields: fields.map((field, position) => (position === index ? { ...field, ...patch } : field)) });
+    const text = (label: string, key: keyof EventStyle, max: number) => (
+        <label className="prelay:grid prelay:gap-1">
+            <span className="prelay:text-muted-foreground">{label}</span>
+            <input className={fieldClass} disabled={disabled} maxLength={max} value={(value[key] as string | undefined) ?? ''}
+                onChange={(change) => onChange({ [key]: change.target.value } as Partial<EventStyle>)} />
+        </label>
+    );
+    return (
+        <div className="prelay:grid prelay:gap-3 prelay:rounded-md prelay:border prelay:border-border prelay:p-3">
+            <span className="prelay:text-xs prelay:font-medium prelay:uppercase prelay:text-muted-foreground">Author</span>
+            <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
+                {text('Author name', 'author_name', 256)}
+                {text('Author icon URL (https)', 'author_icon', 500)}
+            </div>
+            <span className="prelay:text-xs prelay:font-medium prelay:uppercase prelay:text-muted-foreground">Embed</span>
+            <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
+                {text('Title', 'title', 256)}
+                <label className="prelay:flex prelay:items-center prelay:gap-2 prelay:self-end">
+                    <input type="color" disabled={disabled} value={value.color ?? '#5865F2'} onChange={(change) => onChange({ color: change.target.value.toUpperCase() })} />
+                    Colour
+                </label>
+                {text('Thumbnail URL (https)', 'thumbnail', 500)}
+            </div>
+            <span className="prelay:text-xs prelay:font-medium prelay:uppercase prelay:text-muted-foreground">Footer</span>
+            <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
+                {text('Footer text', 'footer', 256)}
+                {text('Footer icon URL (https)', 'footer_icon', 500)}
+            </div>
+            <span className="prelay:text-xs prelay:font-medium prelay:uppercase prelay:text-muted-foreground">Fields</span>
+            {fields.map((field, index) => (
+                <div key={index} className="prelay:grid prelay:gap-1 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
+                    <input className={fieldClass} disabled={disabled} maxLength={256} placeholder="Label" value={field.name}
+                        onChange={(change) => setField(index, { name: change.target.value })} />
+                    <input className={fieldClass} disabled={disabled} maxLength={1024} placeholder="Value, for example {map}" value={field.value}
+                        onChange={(change) => setField(index, { value: change.target.value })} />
+                    <label className="prelay:flex prelay:items-center prelay:gap-2">
+                        <input type="checkbox" disabled={disabled} checked={Boolean(field.inline)} onChange={(change) => setField(index, { inline: change.target.checked })} />
+                        Inline
+                    </label>
+                    <button type="button" disabled={disabled} className="prelay:w-fit prelay:underline"
+                        onClick={() => onChange({ fields: fields.filter((_, position) => position !== index) })}>Remove field</button>
+                </div>
+            ))}
+            <button type="button" disabled={disabled || fields.length >= 25} className="prelay:w-fit prelay:underline"
+                onClick={() => onChange({ fields: [...fields, { name: 'Field', value: '{message}', inline: false }] })}>Add field</button>
+            <span className="prelay:text-xs prelay:text-muted-foreground">{'Placeholders come from the message: {player}, {message}, {server}, and any named capture in the pattern.'}</span>
+            {showReset && onReset && (
+                <button type="button" disabled={disabled} className="prelay:w-fit prelay:underline" onClick={onReset}>Reset to the preset's embed</button>
+            )}
+        </div>
+    );
+}
+
 /** Built-in events share the colour settings of the event colours. */
 const BUILTIN_COLOR: Record<string, EventKey> = {
     join: 'join', leave: 'leave', death: 'death', advancement: 'advancement', broadcast: 'broadcast',
@@ -189,18 +260,7 @@ function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
                     <option value="embed">Embed</option>
                 </select>
             </label>
-            {chatIn.format === 'embed' && (
-                <>
-                    <label className="prelay:grid prelay:gap-1">
-                        <span className="prelay:text-muted-foreground">Embed title (optional)</span>
-                        <input className={fieldClass} disabled={disabled} maxLength={256} value={chatIn.title} onChange={(event) => onChatIn({ title: event.target.value })} />
-                    </label>
-                    <label className="prelay:flex prelay:items-center prelay:gap-2">
-                        <input type="color" disabled={disabled} value={chatIn.color} onChange={(event) => onChatIn({ color: event.target.value.toUpperCase() })} />
-                        Embed colour
-                    </label>
-                </>
-            )}
+            {chatIn.format === 'embed' && <EmbedEditor value={chatIn} onChange={onChatIn} disabled={disabled} />}
             <label className="prelay:grid prelay:gap-1">
                 <span className="prelay:text-muted-foreground">Message template</span>
                 <input className={fieldClass} disabled={disabled} maxLength={500} value={chatIn.template} onChange={(event) => onChatIn({ template: event.target.value })} />
@@ -251,48 +311,7 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
                     {event.embed && !isChat && (
-                        <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                            <span className="prelay:text-muted-foreground">Embed</span>
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Title</span>
-                                <input className={fieldClass} disabled={disabled} maxLength={256} value={style.title ?? ''} onChange={(change) => onStyle({ title: change.target.value })} />
-                            </label>
-                            <label className="prelay:flex prelay:items-center prelay:gap-2">
-                                <input type="color" disabled={disabled} value={style.color ?? '#5865F2'} onChange={(change) => onStyle({ color: change.target.value.toUpperCase() })} />
-                                Colour
-                            </label>
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Footer</span>
-                                <input className={fieldClass} disabled={disabled} maxLength={256} value={style.footer ?? ''} onChange={(change) => onStyle({ footer: change.target.value })} />
-                            </label>
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Thumbnail URL (https, optional)</span>
-                                <input className={fieldClass} disabled={disabled} maxLength={500} value={style.thumbnail ?? ''} onChange={(change) => onStyle({ thumbnail: change.target.value })} />
-                            </label>
-                            <div className="prelay:grid prelay:gap-2">
-                                <span className="prelay:text-muted-foreground">Fields</span>
-                                {fields.map((field, index) => (
-                                    <div key={index} className="prelay:grid prelay:gap-1 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                                        <input className={fieldClass} disabled={disabled} maxLength={256} placeholder="Name" value={field.name}
-                                            onChange={(change) => setField(index, { name: change.target.value })} />
-                                        <input className={fieldClass} disabled={disabled} maxLength={1024} placeholder="Value, for example {map}" value={field.value}
-                                            onChange={(change) => setField(index, { value: change.target.value })} />
-                                        <label className="prelay:flex prelay:items-center prelay:gap-2">
-                                            <input type="checkbox" disabled={disabled} checked={Boolean(field.inline)} onChange={(change) => setField(index, { inline: change.target.checked })} />
-                                            Inline
-                                        </label>
-                                        <button type="button" disabled={disabled} className="prelay:w-fit prelay:underline"
-                                            onClick={() => onStyle({ fields: fields.filter((_, position) => position !== index) })}>Remove field</button>
-                                    </div>
-                                ))}
-                                <button type="button" disabled={disabled || fields.length >= 25} className="prelay:w-fit prelay:underline"
-                                    onClick={() => onStyle({ fields: [...fields, { name: 'Field', value: '{message}', inline: false }] })}>Add field</button>
-                            </div>
-                            <span className="prelay:text-xs prelay:text-muted-foreground">Placeholders are filled from the event's pattern, for example {'{map}'}.</span>
-                            {overridden && (
-                                <button type="button" disabled={disabled} className="prelay:w-fit prelay:underline" onClick={onStyleReset}>Reset to the preset's embed</button>
-                            )}
-                        </div>
+                        <EmbedEditor value={style} onChange={onStyle} disabled={disabled} showReset={overridden} onReset={onStyleReset} />
                     )}
                     {event.embed && isChat && (
                         <span className="prelay:text-muted-foreground">Game chat uses the Game to Discord options below.</span>
@@ -819,7 +838,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         senders={eventSenders}
                         onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
-                        chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))} />
+                        chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))} outTemplate={form.template} onOutTemplate={(value) => setForm((current) => ({ ...current, template: value }))} />
                 ))}
                 {(adapter.events ?? []).map((event) => (
                     <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}

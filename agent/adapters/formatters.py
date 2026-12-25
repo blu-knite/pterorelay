@@ -129,7 +129,7 @@ def render(out: dict, chat: "ChatOut") -> str:
     def build(text: str) -> str:
         line, payload = _styled(style, out, author, text, role, chat.role_color)
         values = {
-            "author": author, "message": text, "role": role or "",
+            "author": author, "message": text, "role": role or "", "username": author, "content": text,
             "prefix": f"[{role}] " if role else "", "label": label(out), "line": line,
         }
 

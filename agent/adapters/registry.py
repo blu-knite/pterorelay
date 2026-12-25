@@ -66,7 +66,7 @@ def with_event_overrides(preset: dict, overrides: dict | None) -> dict | None:
             continue
         trigger = {
             "id": event_id, "name": event_id, "format": "embed",
-            "embed_style": {key: style[key] for key in ("title", "footer", "thumbnail", "fields") if style.get(key)},
+            "embed_style": {key: style[key] for key in ("title", "footer", "footer_icon", "thumbnail", "author_name", "author_icon") + ("fields", ) if style.get(key)},
             "color": style.get("color") or None,
         }
         if event_id not in preset_triggers:

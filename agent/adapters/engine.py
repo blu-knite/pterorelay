@@ -189,7 +189,7 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
 
 def _embed_style(value: object) -> dict:
     """Embed title, footer, thumbnail and fields, sanitized; fields are {name, value, inline}."""
-    style = _text_fields(value, ("title", "footer", "thumbnail"))
+    style = _text_fields(value, ("title", "footer", "footer_icon", "thumbnail", "author_name", "author_icon"))
     fields = value.get("fields") if isinstance(value, dict) else None
     kept = []
     for item in (fields if isinstance(fields, list) else [])[:25]:

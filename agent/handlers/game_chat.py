@@ -10,6 +10,7 @@ import urllib.parse
 from i18n import translate
 from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
+from adapters.engine import _embed_style
 from chat_relay import ChatRelay, discord_message_text, event_color, parse_hex, webhook_username
 
 from utils import channels as m_channels
@@ -123,6 +124,26 @@ async def on_message(message: discord.Message):
 _TEMPLATE_FIELD = re.compile(r"\{(player|server|message|rank)\}")
 
 
+def build_embed(style: dict, description: str, colour: int, values: dict, url_values: dict,
+                field_values: dict) -> discord.Embed:
+    """A Discord embed from the shared options: author, title, description, colour, footer, thumbnail, fields."""
+    embed = discord.Embed(description=description, color=colour)
+    if author := _render(style.get("author_name"), values):
+        embed.set_author(name=author[:256], icon_url=_render(style.get("author_icon"), url_values))
+    if title := _render(style.get("title"), values):
+        embed.title = title[:256]
+    if footer := _render(style.get("footer"), values):
+        embed.set_footer(text=footer[:2048], icon_url=_render(style.get("footer_icon"), url_values))
+    if thumbnail := _render(style.get("thumbnail"), url_values):
+        embed.set_thumbnail(url=thumbnail)
+    for field in style.get("fields") or []:
+        name = _fill(field.get("name"), field_values)
+        value = _fill(field.get("value"), field_values)
+        if name and value:
+            embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+    return embed
+
+
 def chat_in_options(binding: dict) -> dict:
     """How game chat is posted to Discord: plain or embed, and the message template (must keep {message})."""
     stored = binding.get("chat_in_options")
@@ -133,10 +154,10 @@ def chat_in_options(binding: dict) -> dict:
     if sender in ("bot", "named") and template == "{message}":
         template = "**{player}:** {message}"  # a fixed identity needs the player's name in the text
     return {
+        **_embed_style(stored),
         "format": stored.get("format") if stored.get("format") in ("plain", "embed") else "plain",
         "sender": sender,
         "template": template,
-        "title": stored.get("title") or None,
         "color": stored.get("color") or None,
         "name": (stored.get("name") or "").strip()[:80] or None,
         "icon": (stored.get("icon") or "").strip()[:500] or None,
@@ -209,19 +230,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
                 or parse_hex(event.custom_color)
                 or event_color("server", binding.get("event_colors"))
             )
-            embed = discord.Embed(description=text[:4000], color=colour)
-            if title := _render(style.get("title"), values):
-                embed.title = title[:256]
-            if footer := _render(style.get("footer"), values):
-                embed.set_footer(text=footer[:2048])
-            if thumbnail := _render(style.get("thumbnail"), url_values):
-                embed.set_thumbnail(url=thumbnail)
-            field_values = {**(event.custom_captures or {}), **values}
-            for field in style.get("fields") or []:
-                name = _fill(field.get("name"), field_values)
-                value = _fill(field.get("value"), field_values)
-                if name and value:
-                    embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+            embed = build_embed(style, text[:4000], colour, values, url_values, {**(event.custom_captures or {}), **values})
             if mode == "bot":
                 await CHAT_RELAY.post_bot(channel, embed=embed)
             else:
@@ -260,9 +269,8 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             named_icon = _render(options["icon"], {**values, "player": urllib.parse.quote(values["player"], safe="")}) if named else None
             if options["format"] == "embed":
                 color = parse_hex(options["color"]) or event_color("chat", binding.get("event_colors"))
-                embed = discord.Embed(description=text, color=color)
-                if title := _render(options["title"], values):
-                    embed.title = title[:256]
+                chat_urls = {**values, "player": urllib.parse.quote(values["player"], safe="")}
+                embed = build_embed(options, text, color, values, chat_urls, values)
                 if bot:
                     await CHAT_RELAY.post_bot(channel, embed=embed)
                 elif named:

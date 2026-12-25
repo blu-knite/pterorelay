@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 import unittest
 
 from adapters.engine import dialect_for
@@ -116,6 +117,37 @@ class ChatPatternTests(unittest.TestCase):
             with self.subTest(pattern=bad):
                 event = parse_line(self.cs_dialect({"chat_pattern": bad}), self.CS_LINE)
                 self.assertEqual(event.custom_captures["message"], "hiwurhgo")
+
+
+class EmbedEverywhereTests(unittest.TestCase):
+    def test_outgoing_template_accepts_username_and_content(self):
+        from adapters.formatters import render
+        chat = SimpleNamespace(author="Ada", message="hi", role=None, role_color=None)
+        out = {"template": "amx_rawsay !an[{label}] {username}: {content}", "label": "Discord", "style": "plain", "escape": "none"}
+        self.assertEqual(render(out, chat), "amx_rawsay !an[Discord] Ada: hi")
+
+    def test_embed_options_are_kept_for_every_event(self):
+        from adapters.registry import with_event_overrides
+        style = {"author_name": "TargetCS", "author_icon": "https://img.example/a.png",
+                 "footer_icon": "https://img.example/f.png", "footer": "footer", "title": "T"}
+        resolved = with_event_overrides(get_preset_raw("counter-strike-1-6"),
+                                        {"events": {"calladmin": {"embed_style": style}}})
+        trigger = next(item for item in resolved["in"]["custom_triggers"] if item["id"] == "calladmin")
+        self.assertEqual(trigger["embed_style"]["author_name"], "TargetCS")
+        self.assertEqual(trigger["embed_style"]["footer_icon"], "https://img.example/f.png")
+
+    def test_chat_options_keep_the_shared_embed_options(self):
+        from handlers.game_chat import chat_in_options
+        options = chat_in_options({"chat_in_options": {"format": "embed", "author_name": "Chat",
+                                                       "footer_icon": "https://img.example/f.png",
+                                                       "fields": [{"name": "Map", "value": "{map}", "inline": True}]}})
+        self.assertEqual((options["author_name"], options["footer_icon"]), ("Chat", "https://img.example/f.png"))
+        self.assertEqual(options["fields"][0]["name"], "Map")
+
+
+def get_preset_raw(preset_id):
+    return \
+        to_legacy(json.loads((PRESET_DIR / f"{preset_id}.json").read_text(encoding="utf-8")))
 
 
 if __name__ == "__main__":
