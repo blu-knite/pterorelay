@@ -8,8 +8,10 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+import regex
+
 from adapters import validation
-from adapters.event_model import to_legacy
+from adapters.event_model import DEFAULT_MESSAGES, to_legacy
 from adapters.engine import Dialect, dialect_for
 
 logger = logging.getLogger("ptero-bot.adapters")
@@ -26,6 +28,7 @@ def presets() -> dict[str, dict]:
         for problem in validation.check_preset(data):
             logger.warning("Preset %s: %s", path.name, problem)
         loaded[str(data["id"])] = to_legacy(data)  # the engine reads the version 1 shape
+        _EVENT_LISTS[str(data["id"])] = event_list(data)
     return loaded
 
 
@@ -33,10 +36,93 @@ def get_preset(adapter_id: str | None) -> dict | None:
     return presets().get(adapter_id or "")
 
 
+def with_event_overrides(preset: dict, overrides: dict | None) -> dict | None:
+    """Turn the panel's overrides into what the engine merges.
+
+    ``events``: an override replaces an event's embed style (title, colour, footer, thumbnail,
+    fields). An event the preset runs as a custom trigger keeps its pattern and message. A built-in
+    event becomes a custom trigger with its pattern, and its built-in pattern is switched off so it
+    is not posted twice.
+
+    ``chat_pattern``: replaces the chat pattern. It must capture ``player`` and ``message`` and must
+    compile; otherwise the preset's pattern is kept.
+    """
+    if not isinstance(overrides, dict):
+        return overrides
+    has_events = isinstance(overrides.get("events"), dict)
+    chat_pattern = overrides.get("chat_pattern")
+    if not has_events and chat_pattern is None:
+        return overrides
+    rest = {key: value for key, value in overrides.items() if key not in ("events", "chat_pattern")}
+    inbound = dict(rest.get("in") or {})
+    patterns = dict(inbound.get("patterns") or {})
+    triggers = list(inbound.get("custom_triggers") or [])
+    preset_inbound = preset.get("in") or {}
+    preset_patterns = preset_inbound.get("patterns") or {}
+    preset_triggers = {item.get("id") for item in preset_inbound.get("custom_triggers") or [] if isinstance(item, dict)}
+    for event_id, change in (overrides.get("events") or {}).items() if has_events else ():
+        style = change.get("embed_style") if isinstance(change, dict) else None
+        if not isinstance(event_id, str) or event_id == "chat" or not isinstance(style, dict):
+            continue
+        trigger = {
+            "id": event_id, "name": event_id, "format": "embed",
+            "embed_style": {key: style[key] for key in ("title", "footer", "thumbnail", "fields") if style.get(key)},
+            "color": style.get("color") or None,
+        }
+        if event_id not in preset_triggers:
+            if event_id not in preset_patterns:
+                continue
+            trigger["pattern"] = preset_patterns[event_id]
+            trigger["message"] = DEFAULT_MESSAGES.get(event_id, "{line}")
+            patterns[event_id] = None  # the built-in path must not post this event as well
+        triggers.append(trigger)
+    if isinstance(chat_pattern, str) and _valid_chat_pattern(chat_pattern.strip()):
+        if "chat" in preset_triggers:
+            triggers.append({"id": "chat", "name": "chat", "pattern": chat_pattern.strip()})  # merged by id
+        else:
+            patterns["chat"] = chat_pattern.strip()
+    inbound["patterns"] = patterns
+    inbound["custom_triggers"] = triggers
+    return {**rest, "in": inbound}
+
+
+def _valid_chat_pattern(text: str) -> bool:
+    if not text or "(?P<player>" not in text or "(?P<message>" not in text or len(text) > 500:
+        return False
+    try:
+        regex.compile(text)
+    except regex.error:
+        return False
+    return True
+
+
 def resolve(adapter_id: str | None, overrides: dict | None = None) -> Dialect | None:
     """Dialect for a binding, or ``None`` when no game integration is selected."""
     preset = get_preset(adapter_id)
-    return dialect_for(preset, overrides) if preset is not None else None
+    if preset is None:
+        return None
+    return dialect_for(preset, with_event_overrides(preset, overrides))
+
+
+_EVENT_LISTS: dict[str, list[dict]] = {}
+
+
+def event_list(preset: dict) -> list[dict]:
+    """Every event of a version 2 preset, with the format the panel shows for it."""
+    events = []
+    for event_id, event in (preset.get("events") or {}).items():
+        if not isinstance(event, dict):
+            continue
+        style = event.get("embed_style") if isinstance(event.get("embed_style"), dict) else None
+        events.append({
+            "id": event_id,
+            "enabled": event.get("enabled", True) is not False,
+            "embed": bool(event.get("embed")),
+            "message": event.get("message") or None,
+            "embed_style": style or None,
+            "webhook": event.get("webhook") if isinstance(event.get("webhook"), dict) and event.get("webhook") else None,
+        })
+    return events
 
 
 def catalog() -> list[dict]:
@@ -54,6 +140,7 @@ def catalog() -> list[dict]:
             "capabilities": sorted(dialect.capabilities),
             "defaults": {key: preset[key] for key in ("out", "in", "avatar_url") if key in preset},
             "match": match_keywords(preset),
+            "events": _EVENT_LISTS.get(preset["id"], []),
         })
     return items
 

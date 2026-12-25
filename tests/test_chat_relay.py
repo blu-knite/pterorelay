@@ -18,7 +18,7 @@ from adapters.engine import GameEvent
 from adapters.registry import resolve
 from chat_relay import event_color, webhook_username
 
-from config_helpers import install_default_config
+from config_helpers import install_default_config, temp_config
 
 install_default_config()
 
@@ -151,9 +151,27 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
             await m_console.relay_server_console("abcd1234", [binding()])
         client.logs.assert_not_awaited()
 
+    async def test_server_lifecycle_events_use_the_server_status_channel(self):
+        channel = discord.TextChannel.__new__(discord.TextChannel)
+        relay = SimpleNamespace(post_event=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock(), post_custom=AsyncMock())
+        looked_up = []
+        config = binding(
+            chat_channel_id="555", notification_channel_id="777",
+            event_channels={"server_status": "999"},
+        )
+        with (
+            temp_config({}),
+            patch.object(m_client.bot, "get_channel", lambda channel_id: looked_up.append(str(channel_id)) or channel),
+            patch.object(m_chat, "CHAT_RELAY", relay),
+        ):
+            await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_ready"))
+            await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_stop"))
+        self.assertEqual(looked_up, ["999", "999"])
+        self.assertEqual(relay.post_bot.await_count + relay.post_event.await_count, 2)
+
     async def test_chat_event_uses_webhook_identity(self):
         channel = discord.TextChannel.__new__(discord.TextChannel)
-        relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock())
+        relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock(), post_custom=AsyncMock())
         with (
             patch.object(m_client.bot, "get_channel", lambda _id: channel),
             patch.object(m_chat, "CHAT_RELAY", relay),
@@ -210,7 +228,7 @@ class RelayHardeningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_avatar_url_encodes_player_names(self):
         channel = discord.TextChannel.__new__(discord.TextChannel)
-        relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock())
+        relay = SimpleNamespace(post_chat=AsyncMock(), post_event=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock(), post_custom=AsyncMock())
         with patch.object(m_client.bot, "get_channel", lambda _id: channel), patch.object(m_chat, "CHAT_RELAY", relay):
             await m_chat.deliver_game_event("abcd1234", binding(), GameEvent("chat", "a/../b?x", "hi"))
         self.assertTrue(relay.post_chat.await_args.kwargs["avatar_url"].endswith("/avatar/a%2F..%2Fb%3Fx/64"))

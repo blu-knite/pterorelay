@@ -95,6 +95,8 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->event_colors = $decode($binding->event_colors);
         $binding->disabled_features = $decode($binding->disabled_features) ?? [];
         $binding->event_channels = $decode($binding->event_channels);
+        $binding->event_senders = $decode($binding->event_senders);
+        $binding->chat_in_options = $decode($binding->chat_in_options);
         $binding->chat_enabled = (bool) $binding->chat_enabled;
         // Only a hint for the Game dropdown; nothing is stored until the user saves the integration.
         $binding->suggested_adapter = $binding->game_adapter === null && is_array($binding->adapters)
@@ -125,10 +127,35 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_colors' => ['present', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         'disabled_features' => ['present', 'nullable', 'array', 'max:20'],
-        'disabled_features.*' => ['string', 'distinct', 'in:chat_out,colors_out,chat_in,join_leave,death,advancements,server_messages,server_status'],
-        'event_channels' => ['sometimes', 'nullable', 'array:chat,join,leave,death,advancement,broadcast,server_status'],
+        'disabled_features.*' => ['string', 'distinct', 'regex:/^[a-z][a-z0-9_]{0,31}$/'],
+        'event_channels' => ['sometimes', 'nullable', 'array'],
         'event_channels.*' => ['nullable', 'string', 'regex:/^\\d{1,20}$/'],
-        'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url'],
+        'event_senders' => ['sometimes', 'nullable', 'array'],
+        'event_senders.*' => ['nullable', 'array:mode,name,icon'],
+        'event_senders.*.mode' => ['required', 'in:bot,webhook'],
+        'event_senders.*.name' => ['nullable', 'string', 'max:80'],
+        'event_senders.*.icon' => ['nullable', 'string', 'max:500', 'url:https'],
+        'chat_in_options' => ['sometimes', 'nullable', 'array:format,template,title,color,sender,name,icon'],
+        'chat_in_options.sender' => ['sometimes', 'nullable', 'in:webhook,bot,named'],
+        'chat_in_options.name' => ['sometimes', 'nullable', 'string', 'max:80'],
+        'chat_in_options.icon' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
+        'chat_in_options.format' => ['sometimes', 'nullable', 'in:plain,embed'],
+        'chat_in_options.template' => ['sometimes', 'nullable', 'string', 'max:500'],
+        'chat_in_options.title' => ['sometimes', 'nullable', 'string', 'max:256'],
+        'chat_in_options.color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+        'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url,events,chat_pattern'],
+        'adapter_config.chat_pattern' => ['sometimes', 'nullable', 'string', 'max:500'],
+        'adapter_config.events' => ['sometimes', 'nullable', 'array'],
+        'adapter_config.events.*' => ['array:title,color,footer,thumbnail,fields'],
+        'adapter_config.events.*.title' => ['sometimes', 'nullable', 'string', 'max:256'],
+        'adapter_config.events.*.color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+        'adapter_config.events.*.footer' => ['sometimes', 'nullable', 'string', 'max:256'],
+        'adapter_config.events.*.thumbnail' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
+        'adapter_config.events.*.fields' => ['sometimes', 'nullable', 'array', 'max:25'],
+        'adapter_config.events.*.fields.*' => ['array:name,value,inline'],
+        'adapter_config.events.*.fields.*.name' => ['required', 'string', 'max:256'],
+        'adapter_config.events.*.fields.*.value' => ['required', 'string', 'max:1024'],
+        'adapter_config.events.*.fields.*.inline' => ['sometimes', 'boolean'],
         'adapter_config.out' => ['sometimes', 'array:template,style,escape,max_length,label,strip'],
         'adapter_config.out.strip' => ['sometimes', 'nullable', 'string', 'max:32'],
         'adapter_config.out.template' => ['sometimes', 'nullable', 'string', 'max:1000'],
@@ -163,6 +190,39 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     // to another customer in the same Discord server. Without any channel the UI warns instead.
     $resolvedChannel = $binding->integration_channel_id;
     $eventChannels = array_filter($data['event_channels'] ?? [], fn ($channel): bool => $channel !== null && $channel !== '');
+    $template = trim((string) ($data['chat_in_options']['template'] ?? ''));
+    abort_if($template !== '' && !str_contains($template, '{message}'), 422, 'The chat message template must include {message}.');
+    $chatInOptions = null;
+    $format = $data['chat_in_options']['format'] ?? 'plain';
+    $title = trim((string) ($data['chat_in_options']['title'] ?? ''));
+    $color = $data['chat_in_options']['color'] ?? null;
+    $sender = $data['chat_in_options']['sender'] ?? 'webhook';
+    if ($format === 'embed' || $sender !== 'webhook' || ($template !== '' && $template !== '{message}')) {
+        $chatInOptions = json_encode(array_filter([
+            'format' => $format,
+            'sender' => $sender,
+            'name' => trim((string) ($data['chat_in_options']['name'] ?? '')) ?: null,
+            'icon' => trim((string) ($data['chat_in_options']['icon'] ?? '')) ?: null,
+            'template' => $template !== '' ? $template : '{message}',
+            'title' => $title !== '' ? $title : null,
+            'color' => $color,
+        ], fn ($value): bool => $value !== null), JSON_THROW_ON_ERROR);
+    }
+    foreach (array_keys($data['adapter_config']['events'] ?? []) as $event) {
+        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
+    }
+    $eventSenders = [];
+    foreach ($data['event_senders'] ?? [] as $event => $sender) {
+        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
+        $eventSenders[$event] = [
+            'mode' => ($sender['mode'] ?? 'bot') === 'webhook' ? 'webhook' : 'bot',
+            'name' => trim((string) ($sender['name'] ?? '')) ?: null,
+            'icon' => trim((string) ($sender['icon'] ?? '')) ?: null,
+        ];
+    }
+    foreach (array_keys($eventChannels) as $event) {
+        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
+    }
     foreach ($eventChannels as $channel) {
         abort_unless(
             DB::table('ext_pterorelay_discord_channels')
@@ -215,6 +275,8 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'event_channels' => $eventChannels === [] ? null : json_encode($eventChannels, JSON_THROW_ON_ERROR),
+        'event_senders' => $eventSenders === [] ? null : json_encode($eventSenders, JSON_THROW_ON_ERROR),
+        'chat_in_options' => $chatInOptions,
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
     ]);

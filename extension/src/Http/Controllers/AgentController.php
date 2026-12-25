@@ -43,6 +43,14 @@ final readonly class AgentController
             'adapters.*.status' => ['nullable', 'string', 'in:verified,likely,unverified'],
             'adapters.*.capabilities' => ['present', 'array', 'max:20'],
             'adapters.*.capabilities.*' => ['string', 'max:20'],
+            'adapters.*.events' => ['sometimes', 'array', 'max:60'],
+            'adapters.*.events.*' => ['array'],
+            'adapters.*.events.*.id' => ['required', 'string', 'regex:/^[a-z][a-z0-9_]{0,31}$/'],
+            'adapters.*.events.*.enabled' => ['sometimes', 'boolean'],
+            'adapters.*.events.*.embed' => ['sometimes', 'boolean'],
+            'adapters.*.events.*.message' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'adapters.*.events.*.embed_style' => ['sometimes', 'nullable', 'array'],
+            'adapters.*.events.*.webhook' => ['sometimes', 'nullable', 'array'],
             'adapters.*.defaults' => ['present', 'array'],
             'adapters.*.match' => ['sometimes', 'array:eggs,images'],
             'adapters.*.match.eggs' => ['sometimes', 'array', 'max:50'],
@@ -156,7 +164,7 @@ final readonly class AgentController
             ->when($agent->server_uuid, fn ($query) => $query->where('servers.uuid', '!=', $agent->server_uuid))
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
-                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels',
+                'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
                 DB::raw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as chat_channel_id'),
                 DB::raw('COALESCE(binding.notification_channel_id, guild.notification_channel_id) as notification_channel_id'),
                 // Set in the panel before channels and addresses moved to the bot's settings. The agent
@@ -172,6 +180,8 @@ final readonly class AgentController
                 $binding->event_colors = self::decodeJson($binding->event_colors);
                 $binding->disabled_features = self::decodeJson($binding->disabled_features) ?? [];
                 $binding->event_channels = self::decodeJson($binding->event_channels);
+                $binding->event_senders = self::decodeJson($binding->event_senders);
+                $binding->chat_in_options = self::decodeJson($binding->chat_in_options);
                 $binding->chat_enabled = (bool) $binding->chat_enabled;
 
                 return $binding;

@@ -36,7 +36,7 @@ class MigrationTests(unittest.TestCase):
                 data = json.loads(path.read_text(encoding="utf-8"))
                 legacy = to_legacy(data)
                 self.assertNotIn("events", legacy)
-                self.assertEqual(legacy["in"]["custom_triggers"], [])
+                self.assertIsInstance(legacy["in"]["custom_triggers"], list)
                 self.assertIsInstance(legacy["in"]["patterns"], dict)
 
     def test_engine_receives_version_1_shape_from_registry(self):
@@ -46,11 +46,11 @@ class MigrationTests(unittest.TestCase):
 
 
 class EventTests(unittest.TestCase):
-    def test_plain_core_event_stays_on_the_built_in_path(self):
+    def test_plain_core_event_is_a_plain_custom_trigger(self):
         legacy = to_legacy(base_v2({"join": {"pattern": "^join$"}}))
-        self.assertEqual(legacy["in"]["patterns"], {"join": "^join$"})
-        self.assertEqual(legacy["in"]["custom_triggers"], [])
-
+        self.assertNotIn("join", legacy["in"]["patterns"])
+        trigger = legacy["in"]["custom_triggers"][0]
+        self.assertEqual((trigger["id"], trigger["name"], trigger["format"]), ("join", "join", "plain"))
     def test_customised_core_event_becomes_a_custom_trigger(self):
         legacy = to_legacy(base_v2({"join": {"pattern": "^j$", "embed": True,
                                              "embed_style": {"color": "#57F287"}}}))
@@ -110,6 +110,27 @@ class EventTests(unittest.TestCase):
         event = parse_line(dialect, '"Alice<3>" kicked')
         self.assertEqual((event.kind, event.player, event.message), ("custom", "Alice", "Alice was kicked"))
         self.assertEqual(event.custom_style, {})
+
+    def test_embed_fields_are_accepted_and_limited(self):
+        field = {"name": "Map", "value": "{map}", "inline": True}
+        self.assertEqual(validation.check_preset(base_v2({"chat": {"pattern": "^c$", "embed": True,
+            "embed_style": {"fields": [field] * 25}}})), [])
+        self.assertTrue(validation.check_preset(base_v2({"chat": {"pattern": "^c$", "embed": True,
+            "embed_style": {"fields": [field] * 26}}})))
+        self.assertTrue(validation.check_preset(base_v2({"chat": {"pattern": "^c$", "embed": True,
+            "embed_style": {"fields": [{"value": "x"}]}}})))
+
+    def test_embed_fields_reach_the_engine_and_keep_captures(self):
+        data = base_v2({"calladmin": {"pattern": "^\\[call\\] (?P<map>\\S+)$", "embed": True,
+            "message": "{map}", "embed_style": {"fields": [{"name": "Map", "value": "{map}", "inline": False}]}}})
+        event = parse_line(dialect_for(to_legacy(data)), "[call] de_dust2")
+        self.assertEqual(event.custom_style["fields"], [{"name": "Map", "value": "{map}", "inline": False}])
+        self.assertEqual(event.custom_captures, {"map": "de_dust2"})
+
+    def test_counter_strike_1_6_call_admin_has_its_fields(self):
+        data = json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))
+        names = [field["name"] for field in data["events"]["calladmin"]["embed_style"]["fields"]]
+        self.assertEqual(names, ["Map", "Server IP", "Reporter"])
 
     def test_version_1_presets_still_pass_through_unchanged(self):
         legacy = {"id": "old", "name": "Old", "out": {}, "in": {"patterns": {"join": "^j$"}}}

@@ -24,6 +24,13 @@ logger = logging.getLogger("ptero-bot.adapters")
 # backtracking pattern (ReDoS) only fails that pattern instead of freezing the agent.
 PATTERN_TIMEOUT = 0.05
 
+# Which panel module an event belongs to. A version 2 event that the engine runs as a custom
+# trigger still shows its module.
+MODULE_OF_EVENT = {
+    "chat": ("chat_in",), "join": ("join_leave",), "leave": ("join_leave",), "death": ("death",),
+    "advancement": ("advancements",), "broadcast": ("server_messages",),
+    "server_ready": ("server_status",), "server_stop": ("server_status",),
+}
 EVENT_KINDS = ("broadcast", "chat", "join", "leave", "advancement", "death", "server_ready", "server_stop")
 # Custom triggers: what a trigger may post, and where. Captured game text is untrusted, so it is
 # escaped before it goes into the template (a player called `[x](http://...)` stays plain text).
@@ -75,13 +82,14 @@ class GameEvent:
     rank: str | None = None
     raw: str = ""
     custom_id: str | None = None
-    custom_format: str = "embed"
+    custom_format: str | None = None  # set for custom triggers only
     custom_color: str | None = None
     custom_cooldown: float = 0
     custom_name: str | None = None
     custom_destination: str = "chat"
     custom_style: dict | None = None  # embed title, footer and thumbnail templates
     custom_webhook: dict | None = None  # webhook name and icon templates
+    custom_captures: dict | None = None  # the named captures of the matching line
 
 
 @dataclass(frozen=True)
@@ -96,6 +104,7 @@ class Dialect:
     line_prefixes: tuple[regex.Pattern, ...] = field(default=(), compare=False)
     custom_triggers: tuple[tuple[dict, regex.Pattern], ...] = field(default=(), compare=False)
     status_query: tuple | None = field(default=None, compare=False)
+    strip_codes: regex.Pattern | None = field(default=None, compare=False)
 
     @property
     def capabilities(self) -> frozenset[str]:
@@ -117,6 +126,8 @@ class Dialect:
             caps.add("advancements")
         if {"server_ready", "server_stop"} & kinds:
             caps.add("server_status")
+        for config, _ in self.custom_triggers:
+            caps.update(MODULE_OF_EVENT.get(config.get("name") or config.get("id"), ()))
         return frozenset(caps)
 
     @property
@@ -176,6 +187,19 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
     return compiled
 
 
+def _embed_style(value: object) -> dict:
+    """Embed title, footer, thumbnail and fields, sanitized; fields are {name, value, inline}."""
+    style = _text_fields(value, ("title", "footer", "thumbnail"))
+    fields = value.get("fields") if isinstance(value, dict) else None
+    kept = []
+    for item in (fields if isinstance(fields, list) else [])[:25]:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("value"), str):
+            kept.append({"name": item["name"][:256], "value": item["value"][:1024], "inline": bool(item.get("inline", False))})
+    if kept:
+        style["fields"] = kept
+    return style
+
+
 def _text_fields(value: object, keys: tuple[str, ...]) -> dict:
     """Keep only the named string templates, capped in length."""
     if not isinstance(value, dict):
@@ -228,6 +252,16 @@ def parse_status(dialect: Dialect, lines: list[str]) -> tuple[int, int | None] |
     return None
 
 
+def _compile_optional(value: object) -> regex.Pattern | None:
+    """A regex from the preset, or None when it is missing or invalid."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return regex.compile(value)
+    except regex.error:
+        return None
+
+
 def _line_prefixes(value: object) -> tuple[regex.Pattern, ...]:
     if value == "auto":
         return tuple(regex.compile(source) for source in AUTO_PREFIXES)
@@ -275,7 +309,7 @@ def build_dialect(data: dict) -> Dialect:
         except (TypeError, ValueError):
             priority = 0
         config = {
-            "embed_style": _text_fields(item.get("embed_style"), ("title", "footer", "thumbnail")),
+            "embed_style": _embed_style(item.get("embed_style")),
             "webhook": _text_fields(item.get("webhook"), ("name", "icon")),
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
@@ -297,6 +331,7 @@ def build_dialect(data: dict) -> Dialect:
         patterns=tuple(patterns),
         ignore=ignore,
         line_prefixes=_line_prefixes(inbound.get("line_prefix")),
+        strip_codes=_compile_optional(inbound.get("strip_codes")),
         custom_triggers=tuple(custom_triggers),
         status_query=_status_query(inbound.get("status")),
     )
@@ -348,6 +383,8 @@ def clean_line(dialect: Dialect, line: str) -> str:
     line = line[:MAX_LINE_LENGTH].rstrip("\r\n").rsplit("\r", 1)[-1]
     if dialect.inbound.get("strip_ansi", True):
         line = ANSI_RE.sub("", line)
+    if dialect.strip_codes is not None:
+        line = dialect.strip_codes.sub("", line)
     for prefix in dialect.line_prefixes:
         match = _search(prefix, line)
         stripped = line[:match.start()] + line[match.end():] if match else line
@@ -389,13 +426,24 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
         if match is None:
             continue
         groups = match.groupdict()
+        name = config.get("name") or config.get("id")
+        raw_player = (groups.get("player") or "").strip() or None
+        raw_message = (groups.get("message") or "").strip() or None
+        if (name == "chat" and (not raw_player or not raw_message)) or (name == "broadcast" and not raw_message):
+            continue
+        if name == "advancement" and not raw_player:
+            continue
+        if name in ("chat", "broadcast") and raw_message and is_relay_echo(dialect, raw_message):
+            return None
         values = {str(index + 1): escape_markup(value or "") for index, value in enumerate(match.groups())}
         values.update({key: escape_markup(value or "") for key, value in groups.items()})
         values.update({"line": escape_markup(cleaned), "server": "{server}"})
         template = config["message"]
         rendered = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}", lambda found: values.get(found.group(1), found.group(0)), template)
         return GameEvent(
-            "custom", player=(groups.get("player") or None), message=rendered, raw=cleaned, custom_id=config["id"],
+            (config.get("name") if config.get("name") in EVENT_KINDS else "custom"),
+            player=(groups.get("player") or None), message=rendered, raw=cleaned, custom_id=config["id"],
+            custom_captures={key: value for key, value in groups.items() if value is not None},
             custom_format=config["format"], custom_color=config["color"],
             custom_cooldown=config["cooldown"], custom_name=config["name"],
             custom_destination=config["destination"],

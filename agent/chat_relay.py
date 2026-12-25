@@ -91,6 +91,24 @@ class ChatRelay:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    async def post_bot(self, channel: discord.TextChannel, *, text: str | None = None, embed: discord.Embed | None = None) -> None:
+        """Send as the bot itself, not through the webhook."""
+        content = sanitize(text, 1800) if text else None
+        if content or embed is not None:
+            await channel.send(content, embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    async def post_chat_text(
+        self, channel: discord.TextChannel, player: str, text: str, *, rank: str | None = None,
+        avatar_url: str | None = None, username: str | None = None,
+    ) -> None:
+        """Game chat with its template already applied. The caller escaped the player's values.
+
+        ``username`` is a fixed name (from the panel); without it the player's name is used.
+        """
+        content = sanitize(text, 1800)
+        if content:
+            await self._send_as(channel, content=content, username=username or webhook_username(player, rank), avatar_url=avatar_url)
+
     async def _send_as(
         self, channel: discord.TextChannel, *, content: str | None = None, embed: discord.Embed | None = None,
         username: str | None = None, avatar_url: str | None = None,

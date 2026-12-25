@@ -29,6 +29,7 @@
         "strip_ansi": {"type": "boolean"},
         "line_prefix": {"anyOf": [{"const": "auto"}, {"type": "string", "maxLength": 500}]},
         "ignore": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 500}},
+        "strip_codes": {"type": "string", "maxLength": 200},
         "status": {
           "type": "object",
           "additionalProperties": false,
@@ -78,7 +79,21 @@
             "title": {"type": "string", "maxLength": 256},
             "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
             "footer": {"type": "string", "maxLength": 256},
-            "thumbnail": {"type": "string", "maxLength": 500}
+            "thumbnail": {"type": "string", "maxLength": 500},
+            "fields": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "value"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "maxLength": 256},
+                  "value": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "inline": {"type": "boolean"}
+                }
+              }
+            }
           }
         },
         "webhook": {

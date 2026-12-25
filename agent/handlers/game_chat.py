@@ -10,7 +10,7 @@ import urllib.parse
 from i18n import translate
 from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
-from chat_relay import ChatRelay, discord_message_text, event_color
+from chat_relay import ChatRelay, discord_message_text, event_color, parse_hex, webhook_username
 
 from utils import channels as m_channels
 from utils import state as m_state
@@ -43,6 +43,12 @@ def binding_dialect(binding: dict) -> Dialect | None:
     return binding.get("dialect")
 
 
+# Which colour picker a built-in event posts with.
+BUILTIN_COLOR = {
+    "join": "join", "leave": "leave", "death": "death", "advancement": "advancement",
+    "broadcast": "broadcast", "server_ready": "server", "server_stop": "server",
+}
+
 EVENT_FEATURES = {
     "chat": "chat_in", "join": "join_leave", "leave": "join_leave", "death": "death",
     "advancement": "advancements", "broadcast": "server_messages",
@@ -53,6 +59,12 @@ EVENT_FEATURES = {
 def feature_enabled(binding: dict | None, feature: str) -> bool:
     """Features are on unless switched off for the binding in the panel."""
     return binding is None or feature not in (binding.get("disabled_features") or [])
+
+
+def event_enabled(binding: dict | None, event) -> bool:
+    """An event runs when its own switch is on, and its legacy feature (join/leave, ...) is on too."""
+    name = event.custom_name or event.kind
+    return feature_enabled(binding, name) and feature_enabled(binding, EVENT_FEATURES.get(name, name))
 
 
 def chat_bindings(server_id: str) -> list[dict]:
@@ -108,7 +120,27 @@ async def on_message(message: discord.Message):
             pass
 
 
-_TEMPLATE_FIELD = re.compile(r"\{(player|server|message)\}")
+_TEMPLATE_FIELD = re.compile(r"\{(player|server|message|rank)\}")
+
+
+def chat_in_options(binding: dict) -> dict:
+    """How game chat is posted to Discord: plain or embed, and the message template (must keep {message})."""
+    stored = binding.get("chat_in_options")
+    stored = stored if isinstance(stored, dict) else {}
+    template = stored.get("template")
+    sender = stored.get("sender") if stored.get("sender") in ("webhook", "bot", "named") else "webhook"
+    template = template[:500] if isinstance(template, str) and "{message}" in template else "{message}"
+    if sender in ("bot", "named") and template == "{message}":
+        template = "**{player}:** {message}"  # a fixed identity needs the player's name in the text
+    return {
+        "format": stored.get("format") if stored.get("format") in ("plain", "embed") else "plain",
+        "sender": sender,
+        "template": template,
+        "title": stored.get("title") or None,
+        "color": stored.get("color") or None,
+        "name": (stored.get("name") or "").strip()[:80] or None,
+        "icon": (stored.get("icon") or "").strip()[:500] or None,
+    }
 
 
 def _render(template: object, values: dict) -> str | None:
@@ -118,9 +150,37 @@ def _render(template: object, values: dict) -> str | None:
     return _TEMPLATE_FIELD.sub(lambda found: str(values.get(found.group(1), "")), template).strip() or None
 
 
+def _fill(template: object, values: dict) -> str | None:
+    """Fill every {name} in a field template; None when any name has no value (the field is skipped)."""
+    if not isinstance(template, str) or not template:
+        return None
+    missing = []
+
+    def replace(found):
+        key = found.group(1)
+        if key not in values or values[key] in (None, ""):
+            missing.append(key)
+            return ""
+        return str(values[key])
+
+    text = re.sub(r"\{(\w+)\}", replace, template)
+    if missing:
+        return None
+    text = text.replace("\\n", "\n").strip()  # presets write a line break as backslash-n
+    return text or None
+
+
+def event_sender(binding: dict, key: str) -> dict | None:
+    """The webhook identity set in the panel for this event, or None when it is sent as the bot."""
+    senders = binding.get("event_senders")
+    entry = senders.get(key) if isinstance(senders, dict) else None
+    return entry if isinstance(entry, dict) and entry.get("mode") == "webhook" else None
+
+
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
-    key = (event.custom_name or "custom") if event.kind == "custom" else event.kind
-    channel_id = m_channels.event_channel_id(server_id, key, binding)
+    key = event.custom_name or event.kind
+    channel_key = "server_status" if key in ("server_ready", "server_stop") else key
+    channel_id = m_channels.event_channel_id(server_id, channel_key, binding)
     channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
     if not isinstance(channel, discord.TextChannel):
         logger.warning("Game event %s for %s dropped: channel %s unavailable", key, server_id, channel_id)
@@ -129,39 +189,94 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id")), {})
     locale = guild.get("locale", m_state.DEFAULT_LOCALE)
     player = discord.utils.escape_markdown(event.player or "?")
-    if event.kind == "custom":
+    if event.custom_format is not None and event.kind != "chat":
         server_name = m_access.configured_servers().get(server_id, server_id)
         text = (event.message or "").replace("{server}", server_name)
         hook = event.custom_webhook or {}
         style = event.custom_style or {}
+        # The panel's sender wins. Otherwise a preset identity means webhook, and no identity means the bot.
+        senders = binding.get("event_senders") if isinstance(binding.get("event_senders"), dict) else {}
+        panel = senders.get(key) if isinstance(senders.get(key), dict) else {}
+        mode = panel.get("mode") or ("webhook" if hook else "bot")
         # Names are shown as they are; URLs get the player's name percent-encoded.
         values = {"player": event.player or "", "server": server_name, "message": text}
         url_values = {**values, "player": urllib.parse.quote(values["player"], safe="")}
-        username = (_render(hook.get("name"), values) or "")[:80] or None
-        avatar = _render(hook.get("icon"), url_values)
-        if event.custom_format == "webhook":
-            await CHAT_RELAY.post_custom(channel, username or event.custom_name or "Event", text, avatar_url=avatar)
-        elif event.custom_format == "embed":
-            color = int(event.custom_color[1:], 16) if event.custom_color else event_color("server", binding.get("event_colors"))
-            embed = discord.Embed(description=text[:4000], color=color)
+        username = (_render(panel.get("name") or hook.get("name"), values) or "")[:80] or None
+        avatar = _render(panel.get("icon") or hook.get("icon"), url_values)
+        if event.custom_format == "embed":
+            colour = (
+                parse_hex((binding.get("event_colors") or {}).get(BUILTIN_COLOR.get(key, "")))
+                or parse_hex(event.custom_color)
+                or event_color("server", binding.get("event_colors"))
+            )
+            embed = discord.Embed(description=text[:4000], color=colour)
             if title := _render(style.get("title"), values):
                 embed.title = title[:256]
             if footer := _render(style.get("footer"), values):
                 embed.set_footer(text=footer[:2048])
             if thumbnail := _render(style.get("thumbnail"), url_values):
                 embed.set_thumbnail(url=thumbnail)
-            await CHAT_RELAY.post_embed(channel, embed, username=username, avatar_url=avatar)
+            field_values = {**(event.custom_captures or {}), **values}
+            for field in style.get("fields") or []:
+                name = _fill(field.get("name"), field_values)
+                value = _fill(field.get("value"), field_values)
+                if name and value:
+                    embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+            if mode == "bot":
+                await CHAT_RELAY.post_bot(channel, embed=embed)
+            else:
+                await CHAT_RELAY.post_embed(channel, embed, username=username, avatar_url=avatar)
+        elif mode == "bot":
+            await CHAT_RELAY.post_bot(channel, text=text)
+        elif event.custom_format == "webhook":
+            await CHAT_RELAY.post_custom(channel, username or event.custom_name or "Event", text, avatar_url=avatar)
         elif username or avatar:
             await CHAT_RELAY.post_plain(channel, text, username=username, avatar_url=avatar)
         else:
-            await channel.send(text[:1900], allowed_mentions=discord.AllowedMentions.none())
+            await CHAT_RELAY.post_bot(channel, text=text)
         return
     if event.kind == "chat":
+        # A custom chat event keeps the raw message; its rendered preset text is not used.
+        chat_text = ((event.custom_captures or {}).get("message") if event.custom_format is not None else event.message) or ""
         avatar = (
             dialect.avatar_url.replace("{player}", urllib.parse.quote(event.player, safe=""))
             if dialect.avatar_url and event.player else None
         )
-        await CHAT_RELAY.post_chat(channel, event.player, event.message, rank=event.rank, avatar_url=avatar)
+        options = chat_in_options(binding)
+        if options["sender"] != "webhook" or options["format"] == "embed" or options["template"] != "{message}":
+            values = {
+                "player": discord.utils.escape_markdown(event.player or ""),
+                "message": discord.utils.escape_markdown(chat_text),
+                "server": discord.utils.escape_markdown(m_access.configured_servers().get(server_id, server_id)),
+                "rank": discord.utils.escape_markdown(event.rank or ""),
+            }
+            text = (_render(options["template"], values) or "")[:4000]
+            if not text:
+                return
+            bot = options["sender"] == "bot"
+            named = options["sender"] == "named"
+            # A named webhook uses the typed name and icon; the player's name stays in the text.
+            named_name = (_render(options["name"], values) or None) if named else None
+            named_icon = _render(options["icon"], {**values, "player": urllib.parse.quote(values["player"], safe="")}) if named else None
+            if options["format"] == "embed":
+                color = parse_hex(options["color"]) or event_color("chat", binding.get("event_colors"))
+                embed = discord.Embed(description=text, color=color)
+                if title := _render(options["title"], values):
+                    embed.title = title[:256]
+                if bot:
+                    await CHAT_RELAY.post_bot(channel, embed=embed)
+                elif named:
+                    await CHAT_RELAY.post_embed(channel, embed, username=named_name, avatar_url=named_icon)
+                else:
+                    await CHAT_RELAY.post_embed(channel, embed, username=webhook_username(event.player, event.rank), avatar_url=avatar)
+            elif bot:
+                await CHAT_RELAY.post_bot(channel, text=text)
+            elif named:
+                await CHAT_RELAY.post_chat_text(channel, event.player, text, rank=event.rank, avatar_url=named_icon, username=named_name)
+            else:
+                await CHAT_RELAY.post_chat_text(channel, event.player, text, rank=event.rank, avatar_url=avatar)
+            return
+        await CHAT_RELAY.post_chat(channel, event.player, chat_text, rank=event.rank, avatar_url=avatar)
         return
     if event.kind in ("server_ready", "server_stop"):
         text = translate(f"chat.{event.kind}", locale, {"server": m_access.configured_servers().get(server_id, server_id)})
@@ -177,7 +292,20 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         text = translate("chat.death" if message else "chat.death_plain", locale, {"player": player, "message": message})
     else:
         text = translate(f"chat.{event.kind}", locale, {"player": player})
-    await CHAT_RELAY.post_event(channel, text, event_color(event.kind, binding.get("event_colors")))
+    color = event_color(event.kind, binding.get("event_colors"))
+    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
+    sender = event_sender(binding, sender_key)
+    if sender is None:
+        await CHAT_RELAY.post_event(channel, text, color)
+        return
+    server_name = m_access.configured_servers().get(server_id, server_id)
+    values = {"player": event.player or "", "server": server_name, "message": event.message or ""}
+    url_values = {**values, "player": urllib.parse.quote(values["player"], safe="")}
+    username = (_render(sender.get("name"), values) or server_name)[:80]
+    await CHAT_RELAY.post_embed(
+        channel, discord.Embed(description=text[:4000], color=color),
+        username=username, avatar_url=_render(sender.get("icon"), url_values),
+    )
 
 
 # Latest Discord → game failure per server, reported to the panel until a message gets through.

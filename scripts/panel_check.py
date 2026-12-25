@@ -73,7 +73,7 @@ def ensure_panel(update: bool, ref: str | None = None) -> None:
         run(["git", "-C", str(PANEL), "sparse-checkout", "disable"])
     # The panel reads .env directly in places; the tests take their settings from the environment.
     (PANEL / ".env").touch()
-    run(["docker", "build", "-q", "-t", IMAGE, str(CI)], stdout=subprocess.DEVNULL)
+    run(["docker", "build", "--progress=plain", "-t", IMAGE, str(CI)])
     if update or not (PANEL / "vendor" / "autoload.php").is_file():
         docker_run(["composer", "install", "--no-interaction", "--no-progress", "--no-scripts"])
         # Without Composer's scripts Laravel's package cache is not rebuilt; a stale one lists

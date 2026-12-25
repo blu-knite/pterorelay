@@ -81,9 +81,9 @@ async def relay_console_lines(
             if not tracker.plausible(event):
                 logger.debug("Console %s line dropped: %s is not online, so it is not a /say", server_id, event.player)
                 continue
-            if event.kind != "custom" and not m_chat.feature_enabled(binding, m_chat.EVENT_FEATURES.get(event.kind, event.kind)):
+            if not m_chat.event_enabled(binding, event):
                 continue
-            if event.kind == "custom":
+            if event.custom_format is not None and event.kind != "chat":
                 key = (server_id, str(binding.get("id", "")), event.custom_id or "")
                 now = time.monotonic()
                 last_text, last_at = m_chat.CUSTOM_TRIGGER_LAST_TEXT.get(key, ("", float("-inf")))
