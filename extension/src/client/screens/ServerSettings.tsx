@@ -58,7 +58,7 @@ type ModuleDef = {
     colors: EventKey[]; channels: { key: string; label: string }[]; note?: string; senders?: boolean; chatIn?: boolean;
 };
 type EventSender = { mode?: 'bot' | 'webhook'; name?: string; icon?: string };
-type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot'; template: string; title: string; color: string };
+type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot' | 'named'; template: string; title: string; color: string; name: string; icon: string };
 const MODULES: ModuleDef[] = [
     { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
         colors: [], channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
@@ -164,11 +164,24 @@ function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
         <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
             <label className="prelay:grid prelay:gap-1">
                 <span className="prelay:text-muted-foreground">Sent as</span>
-                <select className={fieldClass} value={chatIn.sender} disabled={disabled} onChange={(change) => onChatIn({ sender: change.target.value as 'webhook' | 'bot' })}>
+                <select className={fieldClass} value={chatIn.sender} disabled={disabled} onChange={(change) => onChatIn({ sender: change.target.value as 'webhook' | 'bot' | 'named' })}>
                     <option value="webhook">Webhook (player's name and avatar)</option>
                     <option value="bot">Bot</option>
+                    <option value="named">Webhook with name and icon</option>
                 </select>
             </label>
+            {chatIn.sender === 'named' && (
+                <>
+                    <label className="prelay:grid prelay:gap-1">
+                        <span className="prelay:text-muted-foreground">Name</span>
+                        <input className={fieldClass} disabled={disabled} maxLength={80} value={chatIn.name} onChange={(change) => onChatIn({ name: change.target.value })} />
+                    </label>
+                    <label className="prelay:grid prelay:gap-1">
+                        <span className="prelay:text-muted-foreground">Icon URL (https)</span>
+                        <input className={fieldClass} disabled={disabled} maxLength={500} value={chatIn.icon} onChange={(change) => onChatIn({ icon: change.target.value })} />
+                    </label>
+                </>
+            )}
             <label className="prelay:grid prelay:gap-1">
                 <span className="prelay:text-muted-foreground">Format</span>
                 <select className={fieldClass} value={chatIn.format} disabled={disabled} onChange={(event) => onChatIn({ format: event.target.value as 'plain' | 'embed' })}>
@@ -216,7 +229,7 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
     const channelName = value && channels.some((channel) => channel.discord_id === value)
         ? channels.find((channel) => channel.discord_id === value)?.name : 'chat channel';
     const senderMode = sender.mode ?? (event.webhook ? 'webhook' : 'bot');
-    const summary = [isChat ? 'Game chat' : event.embed ? 'Embed' : 'Plain message', channelName ?? 'chat channel', isChat ? (chatIn.sender === 'bot' ? 'Bot' : 'Player identity') : senderMode === 'webhook' ? 'Webhook' : 'Bot'].join(' · ');
+    const summary = [isChat ? 'Game chat' : event.embed ? 'Embed' : 'Plain message', channelName ?? 'chat channel', isChat ? (chatIn.sender === 'bot' ? 'Bot' : chatIn.sender === 'named' ? (chatIn.name || 'Named webhook') : 'Player identity') : senderMode === 'webhook' ? 'Webhook' : 'Bot'].join(' · ');
     const fields = style.fields ?? [];
     const setField = (index: number, patch: Partial<{ name: string; value: string; inline: boolean }>) =>
         onStyle({ fields: fields.map((field, position) => (position === index ? { ...field, ...patch } : field)) });
@@ -624,7 +637,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [eventSenders, setEventSenders] = useState<Record<string, EventSender>>(binding.event_senders ?? {});
     const eventSendersToSave = Object.fromEntries(Object.entries(eventSenders).filter(([, sender]) => sender.mode !== undefined));
     const eventSendersPayload = Object.keys(eventSendersToSave).length ? eventSendersToSave : null;
-    const [chatIn, setChatIn] = useState<ChatInOptions>({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', ...(binding.chat_in_options ?? {}) } as ChatInOptions);
+    const [chatIn, setChatIn] = useState<ChatInOptions>({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', name: '', icon: '', ...(binding.chat_in_options ?? {}) } as ChatInOptions);
     const eventChannelsToSave = Object.keys(eventChannels).some((key) => eventChannels[key])
         ? Object.fromEntries(Object.entries(eventChannels).filter(([, value]) => value)) : null;
     const [form, setForm] = useState<Advanced>(() => advancedFrom(adapter?.defaults ?? {}, binding.adapter_config));
@@ -664,7 +677,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         || JSON.stringify(form) !== JSON.stringify(advancedFrom(adapter?.defaults ?? {}, binding.adapter_config))
         || JSON.stringify(eventStyles) !== JSON.stringify(binding.adapter_config?.events ?? {})
         || chatPattern.trim() !== (binding.adapter_config?.chat_pattern ?? '').trim()
-        || JSON.stringify(chatIn) !== JSON.stringify({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', ...(binding.chat_in_options ?? {}) })
+        || JSON.stringify(chatIn) !== JSON.stringify({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', name: '', icon: '', ...(binding.chat_in_options ?? {}) })
         || JSON.stringify([...disabled].sort()) !== JSON.stringify([...(binding.disabled_features ?? [])].sort());
     const selectAdapter = (id: string) => {
         setAdapterId(id);
@@ -707,7 +720,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
         setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
         setEventSenders(setup.event_senders && typeof setup.event_senders === 'object' ? setup.event_senders : {});
-        setChatIn({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', ...(setup.chat_in_options ?? {}) } as ChatInOptions);
+        setChatIn({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', name: '', icon: '', ...(setup.chat_in_options ?? {}) } as ChatInOptions);
         setDisabled(Array.isArray(setup.disabled_features) ? setup.disabled_features.filter((item): item is string => typeof item === 'string') : []);
         setShowAdvanced(true);
     };

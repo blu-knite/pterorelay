@@ -173,6 +173,23 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.relay.post_embed.await_args.kwargs["username"], "My Server Bot")
         self.assertEqual(self.relay.post_embed.await_args.kwargs["avatar_url"], "https://img.example/bot.png")
 
+    async def test_game_chat_can_use_a_named_webhook_with_name_and_icon(self):
+        self.relay.post_chat_text = AsyncMock()
+        binding = fake_binding(dialect([]), chat_in_options={
+            "sender": "named", "name": "CS 1.6 Chat", "icon": "https://img.example/cs.png"})
+        await m_chat.deliver_game_event("abcd1234", binding,
+                                        SimpleNamespace(custom_format=None, custom_captures=None, custom_name=None,
+                                                        kind="chat", player="Ender", message="hi", rank=None))
+        kwargs = self.relay.post_chat_text.await_args.kwargs
+        self.assertEqual((kwargs["username"], kwargs["avatar_url"]), ("CS 1.6 Chat", "https://img.example/cs.png"))
+        self.assertEqual(self.relay.post_chat_text.await_args.args[2], "**Ender:** hi")
+
+    async def test_named_webhook_defaults_to_the_player_in_the_text(self):
+        from handlers.game_chat import chat_in_options
+        options = chat_in_options({"chat_in_options": {"sender": "named", "name": "  X  ", "icon": ""}})
+        self.assertEqual((options["sender"], options["template"], options["name"], options["icon"]),
+                         ("named", "**{player}:** {message}", "X", None))
+
     async def test_game_chat_can_be_sent_by_the_bot(self):
         self.relay.post_bot = AsyncMock()
         self.relay.post_chat = AsyncMock()

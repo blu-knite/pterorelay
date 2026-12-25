@@ -128,16 +128,18 @@ def chat_in_options(binding: dict) -> dict:
     stored = binding.get("chat_in_options")
     stored = stored if isinstance(stored, dict) else {}
     template = stored.get("template")
-    sender = "bot" if stored.get("sender") == "bot" else "webhook"
+    sender = stored.get("sender") if stored.get("sender") in ("webhook", "bot", "named") else "webhook"
     template = template[:500] if isinstance(template, str) and "{message}" in template else "{message}"
-    if sender == "bot" and template == "{message}":
-        template = "**{player}:** {message}"  # the bot needs the name in the text
+    if sender in ("bot", "named") and template == "{message}":
+        template = "**{player}:** {message}"  # a fixed identity needs the player's name in the text
     return {
         "format": stored.get("format") if stored.get("format") in ("plain", "embed") else "plain",
         "sender": sender,
         "template": template,
         "title": stored.get("title") or None,
         "color": stored.get("color") or None,
+        "name": (stored.get("name") or "").strip()[:80] or None,
+        "icon": (stored.get("icon") or "").strip()[:500] or None,
     }
 
 
@@ -241,7 +243,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             if dialect.avatar_url and event.player else None
         )
         options = chat_in_options(binding)
-        if options["sender"] == "bot" or options["format"] == "embed" or options["template"] != "{message}":
+        if options["sender"] != "webhook" or options["format"] == "embed" or options["template"] != "{message}":
             values = {
                 "player": discord.utils.escape_markdown(event.player or ""),
                 "message": discord.utils.escape_markdown(chat_text),
@@ -252,6 +254,10 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             if not text:
                 return
             bot = options["sender"] == "bot"
+            named = options["sender"] == "named"
+            # A named webhook uses the typed name and icon; the player's name stays in the text.
+            named_name = (_render(options["name"], values) or None) if named else None
+            named_icon = _render(options["icon"], {**values, "player": urllib.parse.quote(values["player"], safe="")}) if named else None
             if options["format"] == "embed":
                 color = parse_hex(options["color"]) or event_color("chat", binding.get("event_colors"))
                 embed = discord.Embed(description=text, color=color)
@@ -259,10 +265,14 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
                     embed.title = title[:256]
                 if bot:
                     await CHAT_RELAY.post_bot(channel, embed=embed)
+                elif named:
+                    await CHAT_RELAY.post_embed(channel, embed, username=named_name, avatar_url=named_icon)
                 else:
                     await CHAT_RELAY.post_embed(channel, embed, username=webhook_username(event.player, event.rank), avatar_url=avatar)
             elif bot:
                 await CHAT_RELAY.post_bot(channel, text=text)
+            elif named:
+                await CHAT_RELAY.post_chat_text(channel, event.player, text, rank=event.rank, avatar_url=named_icon, username=named_name)
             else:
                 await CHAT_RELAY.post_chat_text(channel, event.player, text, rank=event.rank, avatar_url=avatar)
             return

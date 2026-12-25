@@ -135,8 +135,10 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'event_senders.*.mode' => ['required', 'in:bot,webhook'],
         'event_senders.*.name' => ['nullable', 'string', 'max:80'],
         'event_senders.*.icon' => ['nullable', 'string', 'max:500', 'url:https'],
-        'chat_in_options' => ['sometimes', 'nullable', 'array:format,template,title,color,sender'],
-        'chat_in_options.sender' => ['sometimes', 'nullable', 'in:webhook,bot'],
+        'chat_in_options' => ['sometimes', 'nullable', 'array:format,template,title,color,sender,name,icon'],
+        'chat_in_options.sender' => ['sometimes', 'nullable', 'in:webhook,bot,named'],
+        'chat_in_options.name' => ['sometimes', 'nullable', 'string', 'max:80'],
+        'chat_in_options.icon' => ['sometimes', 'nullable', 'string', 'max:500', 'url:https'],
         'chat_in_options.format' => ['sometimes', 'nullable', 'in:plain,embed'],
         'chat_in_options.template' => ['sometimes', 'nullable', 'string', 'max:500'],
         'chat_in_options.title' => ['sometimes', 'nullable', 'string', 'max:256'],
@@ -195,10 +197,12 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     $title = trim((string) ($data['chat_in_options']['title'] ?? ''));
     $color = $data['chat_in_options']['color'] ?? null;
     $sender = $data['chat_in_options']['sender'] ?? 'webhook';
-    if ($format === 'embed' || $sender === 'bot' || ($template !== '' && $template !== '{message}')) {
+    if ($format === 'embed' || $sender !== 'webhook' || ($template !== '' && $template !== '{message}')) {
         $chatInOptions = json_encode(array_filter([
             'format' => $format,
             'sender' => $sender,
+            'name' => trim((string) ($data['chat_in_options']['name'] ?? '')) ?: null,
+            'icon' => trim((string) ($data['chat_in_options']['icon'] ?? '')) ?: null,
             'template' => $template !== '' ? $template : '{message}',
             'title' => $title !== '' ? $title : null,
             'color' => $color,
