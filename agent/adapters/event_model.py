@@ -198,6 +198,9 @@ def normalize_event_output(
     if not canonical:
         canonical = _dict(preset.get("output"))
     output = _merge(output, canonical)
+    if isinstance(canonical.get("sender"), dict):
+        # Sender mode is a discriminated setting: switching webhook -> bot must clear old identity.
+        output["sender"] = dict(canonical["sender"])
 
     # Emit a stable minimal object. Do not invent an embed when the effective format is plain.
     if output.get("format") not in ("plain", "embed"):
