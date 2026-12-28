@@ -272,10 +272,8 @@ function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
 /** One card per event of the game's preset: its switch, its format (from the preset), and its options. */
 function EventCard({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, chatIn, onChatIn, style, output, onOutput, overridden, chatPattern, onChatPattern }: {
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
-    colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
     style: EventStyle; output: EventOutput; onOutput: (value: EventOutput) => void; overridden: boolean;
     chatPattern: string; onChatPattern: (value: string) => void;
