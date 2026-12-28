@@ -325,7 +325,6 @@ function EventCard({ event, enabled, disabled, onToggle, channels, channelValues
                             <span className="prelay:text-xs prelay:text-muted-foreground">{'Must capture (?P<player>…) and (?P<message>…). Colour codes are removed before matching; lines with (Terrorist), (Counter-Terrorist) or (Spectator) are skipped in the preset.'}</span>
                         </label>
                     )}
-                    {isChat && <ChatInOptionsBlock chatIn={chatIn} onChatIn={onChatIn} disabled={disabled} />}
                 </div>
             </details>
         </div>
