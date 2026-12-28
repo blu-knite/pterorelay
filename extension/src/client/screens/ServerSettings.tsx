@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { EventOutputEditor, type EventOutput } from '../components/EventOutputEditor';
+import { parseSetup, serializeSetup } from './setupTransfer';
 import { Button, ServerContentBlock, Spinner, http, httpErrorToHuman, toast, useCurrentServerRequired, useExtensionTranslation } from '@pterodactyl/sdk';
 
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
@@ -776,7 +777,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             overrides: withEventStyles(overridesFrom(adapter.defaults, form), eventStyles, chatPattern),
             event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, event_senders: eventSendersPayload, chat_in_options: chatIn, disabled_features: disabled,
         };
-        const json = JSON.stringify(setup, null, 2);
+        const json = serializeSetup(setup);
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
         link.download = `pterorelay-${adapter.id}.json`;
@@ -786,8 +787,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         toast.success('Game setup exported (also copied to the clipboard).');
     };
     /** Load an exported setup file into the form; nothing is saved yet. */
-    const applySetup = (setup: Partial<ExportedSetup>) => {
-        if (setup.format !== 'pterorelay-game' || setup.version !== 1 || typeof setup.game !== 'string') throw new Error('This is not a PteroRelay game setup file.');
+    const applySetup = (setup: ExportedSetup) => {
         const next = adapters.find((item) => item.id === setup.game);
         if (!next) throw new Error(`The agent does not provide the game “${setup.game}”.`);
         setAdapterId(next.id);
@@ -806,7 +806,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         event.target.value = '';
         if (!file) return;
         try {
-            applySetup(JSON.parse(await file.text()) as Partial<ExportedSetup>);
+            applySetup(parseSetup<ExportedSetup>(await file.text(), adapters.map((item) => item.id)));
             toast.success('Game setup imported. Review it and click Save integration.');
         } catch (error) {
             toast.error((error as Error).message);
