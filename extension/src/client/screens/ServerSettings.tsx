@@ -84,7 +84,6 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
     senders: Record<string, EventSender>; onSender: (key: string, patch: Partial<EventSender>) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    chatOutput: EventOutput; onChatOutput: (value: EventOutput) => void;
     outTemplate?: string; onOutTemplate?: (value: string) => void;
 }) {
     const hasOptions = module.colors.length > 0 || module.channels.length > 0 || Boolean(module.chatIn);
@@ -144,7 +143,6 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                             </div>
                         );
                     })}
-                    {module.chatIn && <EventOutputEditor value={chatOutput} onChange={onChatOutput} disabled={disabled} />}
                     {module.colors.map((key) => (
                         <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
                             <input type="color" disabled={disabled} value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
@@ -306,9 +304,7 @@ function EventCard({ event, enabled, disabled, onToggle, channels, channelValues
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
                     {!isChat && <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />}
-                    {event.embed && isChat && (
-                        <span className="prelay:text-muted-foreground">Game chat uses the Game to Discord options below.</span>
-                    )}
+                    {isChat && <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />}
                     {!isChat && (
                         <label className="prelay:grid prelay:gap-1">
                             <span className="prelay:text-muted-foreground">Channel</span>
@@ -853,8 +849,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         senders={eventSenders}
                         onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
-                        chatOutput={effectiveChatOutput(chatIn, binding.adapter_config, eventStyles.chat ?? {})}
-                        onChatOutput={(output) => setEventStyles((current) => ({ ...current, chat: { ...(current.chat ?? {}), output } }))}
                         outTemplate={form.template} onOutTemplate={(value) => setForm((current) => ({ ...current, template: value }))} />
                 ))}
                 {(adapter.events ?? []).map((event) => (
