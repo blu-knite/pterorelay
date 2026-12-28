@@ -90,6 +90,7 @@ class GameEvent:
     custom_style: dict | None = None  # embed title, footer and thumbnail templates
     custom_webhook: dict | None = None  # webhook name and icon templates
     custom_captures: dict | None = None  # the named captures of the matching line
+    custom_output: dict | None = None  # canonical Discord output carried from the preset
 
 
 @dataclass(frozen=True)
@@ -311,6 +312,7 @@ def build_dialect(data: dict) -> Dialect:
         config = {
             "embed_style": _embed_style(item.get("embed_style")),
             "webhook": _text_fields(item.get("webhook"), ("name", "icon")),
+            "output": copy.deepcopy(item.get("output")) if isinstance(item.get("output"), dict) else None,
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
             "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
@@ -448,6 +450,7 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
             custom_cooldown=config["cooldown"], custom_name=config["name"],
             custom_destination=config["destination"],
             custom_style=config["embed_style"], custom_webhook=config["webhook"],
+            custom_output=copy.deepcopy(config["output"]) if isinstance(config.get("output"), dict) else None,
         )
     return None
 
