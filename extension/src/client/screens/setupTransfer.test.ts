@@ -73,7 +73,7 @@ describe('game setup transfer', () => {
 
     it('rejects invalid setup versions', () => {
         const invalid = { ...setup, version: 2 };
-        expect(() => parseSetup(serializeSetup(invalid), ['minecraft-java']))
+        expect(() => parseSetup(JSON.stringify(invalid), ['minecraft-java']))
             .toThrow('This is not a PteroRelay game setup file.');
     });
 });
