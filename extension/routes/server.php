@@ -220,7 +220,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'adapter_config.in.ignore.*' => ['string', 'max:500'],
         'adapter_config.in.custom_triggers' => ['sometimes', 'array', 'max:50'],
         'adapter_config.in.custom_triggers.*' => ['array:id,name,enabled,pattern,message,format,destination,color,cooldown,priority,remove,embed_style,webhook,output'],
-        'adapter_config.in.custom_triggers.*.id' => ['required', 'string', 'distinct', 'max:64', 'regex:/^[a-zA-Z0-9_.#-]+$/'],
+        'adapter_config.in.custom_triggers.*.id' => ['required', 'string', 'distinct', 'max:64'],
         'adapter_config.in.custom_triggers.*.name' => ['sometimes', 'nullable', 'string', 'max:80'],
         'adapter_config.in.custom_triggers.*.enabled' => ['sometimes', 'boolean'],
         'adapter_config.in.custom_triggers.*.pattern' => ['required_unless:adapter_config.in.custom_triggers.*.remove,true', 'string', 'max:500'],
