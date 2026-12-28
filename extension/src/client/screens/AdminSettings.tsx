@@ -22,7 +22,11 @@ export default function AdminSettings() {
             toast.error(httpErrorToHuman(error));
         }
     };
-    useEffect(() => { void load(); }, []);
+    useEffect(() => {
+        void load();
+        const interval = window.setInterval(() => { void load(); }, 30_000);
+        return () => window.clearInterval(interval);
+    }, []);
     const create = async () => {
         if (!name.trim() || busy) return;
         setBusy(true);
