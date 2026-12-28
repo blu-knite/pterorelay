@@ -7,6 +7,7 @@ import asyncio
 import logging
 import re
 import urllib.parse
+from datetime import datetime, timezone
 from i18n import translate
 from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
@@ -198,6 +199,88 @@ def event_sender(binding: dict, key: str) -> dict | None:
     return entry if isinstance(entry, dict) and entry.get("mode") == "webhook" else None
 
 
+def _render_canonical_output(output: dict, event, server_name: str, binding: dict) -> tuple[str | None, discord.Embed | None, str | None, str | None, bool]:
+    """Render the canonical event output; webhook identity is independent of embed metadata."""
+    output_format = output.get("format")
+    if output_format not in ("plain", "embed"):
+        return None, None, None, None, False
+
+    captures = event.custom_captures if isinstance(event.custom_captures, dict) else {}
+    values = {
+        **captures,
+        "player": event.player or captures.get("player") or "",
+        "server": server_name,
+        "message": captures.get("message") or event.message or "",
+        "rank": event.rank or captures.get("rank") or "",
+        "line": event.raw or "",
+    }
+    url_values = {**values, "player": urllib.parse.quote(str(values["player"]), safe="")}
+    sender = output.get("sender") if isinstance(output.get("sender"), dict) else {}
+    webhook = sender.get("mode") == "webhook"
+    username = (_render(sender.get("name"), values) or None) if webhook else None
+    avatar = _render(sender.get("avatar_url"), url_values) if webhook else None
+
+    if output_format == "plain":
+        message = output.get("message") if isinstance(output.get("message"), dict) else {}
+        content = _fill(message.get("content"), values)
+        return content, None, username, avatar, webhook
+
+    config = output.get("embed") if isinstance(output.get("embed"), dict) else {}
+    color = parse_hex(config.get("color")) or event_color(event.kind, binding.get("event_colors"))
+    description = _fill(config.get("description"), values)
+    embed = discord.Embed(
+        title=_fill(config.get("title"), values),
+        url=_render(config.get("url"), url_values),
+        description=description[:4096] if description else None,
+        color=color,
+    )
+    author = config.get("author") if isinstance(config.get("author"), dict) else {}
+    author_name = _fill(author.get("name"), values)
+    if author_name:
+        embed.set_author(
+            name=author_name[:256],
+            url=_render(author.get("url"), url_values),
+            icon_url=_render(author.get("icon_url"), url_values),
+        )
+    for field in config.get("fields") or []:
+        if not isinstance(field, dict):
+            continue
+        name, value = _fill(field.get("name"), values), _fill(field.get("value"), values)
+        if name and value:
+            embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+    thumbnail = _render(config.get("thumbnail"), url_values)
+    if thumbnail:
+        embed.set_thumbnail(url=thumbnail)
+    image = _render(config.get("image"), url_values)
+    if image:
+        embed.set_image(url=image)
+    footer = config.get("footer") if isinstance(config.get("footer"), dict) else {}
+    footer_text = _fill(footer.get("text"), values)
+    if footer_text:
+        embed.set_footer(text=footer_text[:2048], icon_url=_render(footer.get("icon_url"), url_values))
+    if config.get("timestamp") is True:
+        embed.timestamp = datetime.now(timezone.utc)
+    return None, embed, username, avatar, webhook
+
+
+async def _deliver_canonical_output(channel: discord.TextChannel, output: dict, event, server_name: str, binding: dict) -> bool:
+    """Deliver one canonical output. Return False when its format is invalid."""
+    content, embed, username, avatar, webhook = _render_canonical_output(output, event, server_name, binding)
+    if output.get("format") not in ("plain", "embed"):
+        return False
+    if embed is not None:
+        if webhook:
+            await CHAT_RELAY.post_embed(channel, embed, username=username, avatar_url=avatar)
+        else:
+            await CHAT_RELAY.post_bot(channel, embed=embed)
+    elif content:
+        if webhook:
+            await CHAT_RELAY.post_plain(channel, content, username=username, avatar_url=avatar)
+        else:
+            await CHAT_RELAY.post_bot(channel, text=content)
+    return True
+
+
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = event.custom_name or event.kind
     channel_key = "server_status" if key in ("server_ready", "server_stop") else key
@@ -210,8 +293,11 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id")), {})
     locale = guild.get("locale", m_state.DEFAULT_LOCALE)
     player = discord.utils.escape_markdown(event.player or "?")
+    server_name = m_access.configured_servers().get(server_id, server_id)
+    if isinstance(event.custom_output, dict):
+        if await _deliver_canonical_output(channel, event.custom_output, event, server_name, binding):
+            return
     if event.custom_format is not None and event.kind != "chat":
-        server_name = m_access.configured_servers().get(server_id, server_id)
         text = (event.message or "").replace("{server}", server_name)
         hook = event.custom_webhook or {}
         style = event.custom_style or {}
