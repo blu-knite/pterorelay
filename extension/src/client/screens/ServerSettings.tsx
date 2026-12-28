@@ -229,6 +229,111 @@ function humanEventName(id: string): string {
     return id.split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
+type CustomTrigger = {
+    id: string; name: string; enabled: boolean; pattern: string; message?: string;
+    format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification';
+    color?: string; cooldown?: number; priority?: number;
+    embed_style?: EventStyle; webhook?: { name?: string; icon?: string }; output?: EventOutput;
+};
+
+function customTriggerOutput(trigger: CustomTrigger): EventOutput {
+    if (trigger.output) return trigger.output;
+    const style = trigger.embed_style ?? {};
+    const webhook = trigger.webhook ?? {};
+    const format = trigger.format === 'embed' ? 'embed' : 'plain';
+    const sender = trigger.format === 'webhook' || Object.keys(webhook).length > 0
+        ? { mode: 'webhook' as const, ...(webhook.name ? { name: webhook.name } : {}), ...(webhook.icon ? { avatar_url: webhook.icon } : {}) }
+        : { mode: 'bot' as const };
+    if (format === 'plain') return { format, message: { content: trigger.message ?? '{line}' }, sender };
+    return {
+        format,
+        message: { content: trigger.message ?? '{line}' },
+        embed: {
+            color: trigger.color ?? style.color ?? '#5865F2',
+            title: style.title,
+            description: trigger.message ?? '{line}',
+            ...(style.author_name || style.author_icon ? { author: { name: style.author_name, icon_url: style.author_icon } } : {}),
+            ...(style.fields?.length ? { fields: style.fields } : {}),
+            ...(style.thumbnail ? { thumbnail: style.thumbnail } : {}),
+            ...(style.footer || style.footer_icon ? { footer: { text: style.footer, icon_url: style.footer_icon } } : {}),
+        },
+        sender,
+    };
+}
+
+function CustomTriggersEditor({ value, onChange, disabled }: {
+    value: string; onChange: (value: string) => void; disabled?: boolean;
+}) {
+    let triggers: CustomTrigger[] = [];
+    let parseError = '';
+    try {
+        const parsed: unknown = JSON.parse(value || '[]');
+        if (!Array.isArray(parsed)) throw new Error('Custom triggers must be a JSON array.');
+        triggers = parsed as CustomTrigger[];
+    } catch (error) {
+        parseError = (error as Error).message;
+    }
+    const update = (next: CustomTrigger[]) => onChange(JSON.stringify(next, null, 2));
+    const patch = (index: number, values: Partial<CustomTrigger>) =>
+        update(triggers.map((trigger, position) => position === index ? { ...trigger, ...values } : trigger));
+    return <div className="prelay:grid prelay:gap-3">
+        {parseError ? <div className="prelay:grid prelay:gap-2">
+            <p className="prelay:text-sm prelay:text-destructive">Invalid trigger JSON: {parseError}. Fix it below before editing triggers.</p>
+            <textarea className={monoClass + ' prelay:min-h-48 prelay:py-2'} value={value} disabled={disabled}
+                onChange={(event) => onChange(event.target.value)} spellCheck={false} />
+        </div> : <>
+            {triggers.map((trigger, index) => <details key={trigger.id || index} className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-3">
+                <summary className="prelay:cursor-pointer prelay:font-medium">{trigger.name || trigger.id || `Trigger ${index + 1}`}{trigger.enabled === false ? ' · disabled' : ''}</summary>
+                <div className="prelay:grid prelay:gap-2">
+                    <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
+                        <label className="prelay:grid prelay:gap-1">ID
+                            <input className={fieldClass} maxLength={64} disabled={disabled} value={trigger.id ?? ''} onChange={(event) => patch(index, { id: event.target.value })} />
+                        </label>
+                        <label className="prelay:grid prelay:gap-1">Event name
+                            <input className={fieldClass} maxLength={80} disabled={disabled} value={trigger.name ?? ''} onChange={(event) => patch(index, { name: event.target.value })} />
+                        </label>
+                    </div>
+                    <label className="prelay:grid prelay:gap-1">Console pattern
+                        <input className={monoClass} maxLength={500} disabled={disabled} value={trigger.pattern ?? ''} onChange={(event) => patch(index, { pattern: event.target.value })} />
+                    </label>
+                    <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-3">
+                        <label className="prelay:flex prelay:items-center prelay:gap-2">
+                            <input type="checkbox" disabled={disabled} checked={trigger.enabled !== false} onChange={(event) => patch(index, { enabled: event.target.checked })} /> Enabled
+                        </label>
+                        <label className="prelay:grid prelay:gap-1">Destination
+                            <select className={fieldClass} disabled={disabled} value={trigger.destination ?? 'chat'} onChange={(event) => patch(index, { destination: event.target.value as 'chat' | 'notification' })}>
+                                <option value="chat">Chat channel</option><option value="notification">Notification channel</option>
+                            </select>
+                        </label>
+                        <label className="prelay:grid prelay:gap-1">Cooldown (seconds)
+                            <input className={fieldClass} type="number" min={0} max={3600} disabled={disabled} value={trigger.cooldown ?? 0} onChange={(event) => patch(index, { cooldown: Number(event.target.value) })} />
+                        </label>
+                    </div>
+                    <label className="prelay:grid prelay:gap-1">Priority (-100 to 100)
+                        <input className={fieldClass} type="number" min={-100} max={100} disabled={disabled} value={trigger.priority ?? 0} onChange={(event) => patch(index, { priority: Number(event.target.value) })} />
+                    </label>
+                    <EventOutputEditor value={customTriggerOutput(trigger)} disabled={disabled}
+                        onChange={(output) => patch(index, { output })} />
+                    <button type="button" disabled={disabled} className="prelay:w-fit prelay:text-sm prelay:text-destructive prelay:underline"
+                        onClick={() => update(triggers.filter((_, position) => position !== index))}>Remove trigger</button>
+                </div>
+            </details>)}
+            <button type="button" disabled={disabled || triggers.length >= 50} className="prelay:w-fit prelay:text-sm prelay:underline"
+                onClick={() => update([...triggers, {
+                    id: `custom-${Date.now()}`, name: 'Custom event', enabled: true, pattern: '<{player}> {message}',
+                    message: '{line}', format: 'plain', destination: 'chat', cooldown: 0, priority: 0,
+                    output: { format: 'plain', message: { content: '{line}' }, sender: { mode: 'bot' } },
+                }])}>Add custom trigger</button>
+            <details className="prelay:text-sm">
+                <summary className="prelay:w-fit prelay:cursor-pointer prelay:underline">Advanced: edit raw trigger JSON</summary>
+                <textarea className={monoClass + ' prelay:min-h-48 prelay:py-2'} value={value} disabled={disabled}
+                    onChange={(event) => onChange(event.target.value)} spellCheck={false} />
+            </details>
+        </>}
+        <span className="prelay:text-xs prelay:text-muted-foreground">Patterns support templates, alternatives with ||, and regular expressions prefixed by ^ or re:. Output placeholders include {'{player}'}, {'{message}'}, {'{line}'}, {'{server}'}, numbered captures, and named captures.</span>
+    </div>;
+}
+
 function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void; disabled?: boolean;
 }) {
@@ -870,10 +975,10 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     </label>
                 </div>
                 </fieldset>
-                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Custom console triggers (JSON array)
-                    <textarea className={`${monoClass} prelay:min-h-48 prelay:py-2`} value={form.custom_triggers} onChange={(event) => setForm({ ...form, custom_triggers: event.target.value })} spellCheck={false} />
-                    <span className="prelay:text-xs prelay:text-muted-foreground">Each trigger supports id, name, enabled, pattern (regex or template), message, format (plain/embed/webhook), destination (chat/notification), color (#RRGGBB), cooldown (seconds) and priority. Message placeholders include {"{line}"}, {"{server}"}, numbered captures such as {"{1}"}, and named captures such as {"{player}"}.</span>
-                </label>
+                <div className="prelay:grid prelay:gap-2 prelay:text-sm">
+                    <span className="prelay:font-medium">Custom console triggers</span>
+                    <CustomTriggersEditor value={form.custom_triggers} disabled={saving} onChange={(value) => setForm((current) => ({ ...current, custom_triggers: value }))} />
+                </div>
                 <p className="prelay:text-xs prelay:text-muted-foreground">Patterns are written like the console line: <code>{'<{player}> {message}'}</code> or <code>{'{player} joined the game'}</code>. Placeholders: <code>{'{player}'}</code>, <code>{'{message}'}</code>, <code>{'{rank}'}</code>, <code>{'{*}'}</code> (anything). Separate alternatives with <code>||</code>. Start with <code>^</code> or <code>re:</code> to use a regular expression.</p>
                 <label className="prelay:grid prelay:gap-1 prelay:text-sm"><span>Line prefix to strip (<code>auto</code> removes common timestamps)</span>
                     <input className={monoClass} value={form.line_prefix} onChange={(event) => setForm({ ...form, line_prefix: event.target.value })} />
