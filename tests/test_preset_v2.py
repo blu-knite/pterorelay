@@ -154,6 +154,7 @@ class EventTests(unittest.TestCase):
             "pattern": r"^KICK (?P<player>\w+) (?P<reason>.+)$",
             "output": output,
         }})
+        self.assertEqual(validation.check_preset(data), [])
         legacy = to_legacy(data)
         trigger = legacy["in"]["custom_triggers"][0]
         self.assertEqual(trigger["output"], output)
