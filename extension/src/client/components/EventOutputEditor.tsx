@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react';
-
 export type OutputField = { name: string; value: string; inline?: boolean };
 export type EventOutput = {
     format: 'plain' | 'embed';
