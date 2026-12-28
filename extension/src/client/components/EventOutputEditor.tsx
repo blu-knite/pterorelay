@@ -48,8 +48,8 @@ export function EventOutputEditor({ value, onChange, disabled = false }: {
                 <span className={labelText}>Message format</span>
                 <select className={inputClass} disabled={disabled} value={value.format}
                     onChange={(event) => onChange(event.target.value === 'embed'
-                        ? { ...value, format: 'embed', embed: value.embed ?? { color: '#5865F2' } }
-                        : { ...value, format: 'plain', embed: undefined })}>
+                        ? { ...value, format: 'embed', embed: value.embed ?? { color: '#5865F2', description: value.message?.content } }
+                        : { ...value, format: 'plain', message: { ...(value.message ?? {}), content: value.message?.content ?? value.embed?.description }, embed: undefined })}>
                     <option value="plain">Plain message</option><option value="embed">Embed</option>
                 </select>
             </label>
