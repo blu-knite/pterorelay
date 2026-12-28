@@ -209,7 +209,56 @@ test('canonical chat and custom trigger outputs are accepted and persisted', fun
                 'id' => 'moderation-kick',
                 'name' => 'kick',
                 'enabled' => true,
-                'pattern' => '^KICK (?P<player>.+?) (?P<reason>.+)
+                'pattern' => '^KICK (?P<player>.+?) (?P<reason>.+)$',
+                'message' => '{line}',
+                'format' => 'plain',
+                'destination' => 'notification',
+                'output' => $triggerOutput,
+            ]]],
+        ],
+    ]))->assertNoContent();
+
+    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
+    expect($stored['events']['chat']['output']['embed']['image'])->toBe('https://example.com/chat.png')
+        ->and($stored['in']['custom_triggers'][0]['output']['message']['content'])->toBe('[{server}] {player}: {reason}');
+});
+
+test('canonical custom trigger output rejects non-https image URLs', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['in' => ['custom_triggers' => [[
+            'id' => 'moderation-kick',
+            'name' => 'kick',
+            'enabled' => true,
+            'pattern' => '^KICK (?P<player>.+)$',
+            'output' => [
+                'format' => 'embed',
+                'embed' => ['image' => 'http://example.com/banner.png'],
+                'sender' => ['mode' => 'bot'],
+            ],
+        ]]]],
+    ]))->assertUnprocessable();
+});
+
+test('custom trigger removal overrides can be persisted without a pattern', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['in' => ['custom_triggers' => [[
+            'id' => 'preset-trigger',
+            'remove' => true,
+        ]]]],
+    ]))->assertNoContent();
+
+    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
+    expect($stored['in']['custom_triggers'])->toBe([['id' => 'preset-trigger', 'remove' => true]]);
+});
+
 test('the owner sees whether the bot of a linked Discord server is online', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     Support::bind($server, $this->guild);
