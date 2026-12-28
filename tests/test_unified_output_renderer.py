@@ -98,6 +98,47 @@ class CanonicalOutputRendererTests(unittest.TestCase):
         self.assertIsNone(avatar)
         self.assertTrue(webhook)
 
+    def test_builtin_event_defaults_and_panel_overrides_use_canonical_renderer(self):
+        from adapters.event_model import normalize_event_output
+
+        binding = {
+            "event_colors": {"join": "#57F287"},
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "embed_style": {"title": "Welcome", "footer": {"text": "TargetCS"}},
+                        "output": {
+                            "format": "embed",
+                            "embed": {"description": "Hello {player}"},
+                            "sender": {"mode": "webhook", "name": "TargetCS"},
+                        },
+                    }
+                }
+            },
+        }
+        default_output = {
+            "format": "embed",
+            "message": {"content": "Alice joined"},
+            "embed": {"color": "#57F287", "description": "Alice joined"},
+        }
+        output = normalize_event_output("join", default_output, binding)
+        event = SimpleNamespace(
+            kind="join", player="Alice", message=None, rank=None, raw="Alice joined",
+            custom_captures={},
+        )
+
+        _, embed, username, avatar, webhook = _render_canonical_output(
+            output, event, "TargetCS", binding
+        )
+
+        self.assertEqual(embed.title, "Welcome")
+        self.assertEqual(embed.description, "Hello Alice")
+        self.assertEqual(embed.color.value, 0x57F287)
+        self.assertEqual(embed.footer.text, "TargetCS")
+        self.assertEqual(username, "TargetCS")
+        self.assertIsNone(avatar)
+        self.assertTrue(webhook)
+
     def test_url_renderer_encodes_capture_values_without_encoding_static_url(self):
         self.assertEqual(
             _render_url("https://example.com/{player}?q={reason}", {
