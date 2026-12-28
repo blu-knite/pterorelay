@@ -139,6 +139,36 @@ class CanonicalOutputRendererTests(unittest.TestCase):
         self.assertIsNone(avatar)
         self.assertTrue(webhook)
 
+    def test_native_chat_accepts_panel_canonical_output(self):
+        from adapters.event_model import normalize_event_output
+
+        binding = {
+            "adapter_config": {
+                "events": {
+                    "chat": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "[{server}] {player}: {message}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            }
+        }
+        event = SimpleNamespace(
+            kind="chat", player="Alice", message="hello", rank=None, raw="Alice: hello",
+            custom_captures={},
+        )
+        output = normalize_event_output("chat", {}, binding)
+        content, embed, username, avatar, webhook = _render_canonical_output(
+            output, event, "TargetCS", binding
+        )
+        self.assertEqual(content, "[TargetCS] Alice: hello")
+        self.assertIsNone(embed)
+        self.assertIsNone(username)
+        self.assertIsNone(avatar)
+        self.assertFalse(webhook)
+
     def test_url_renderer_encodes_capture_values_without_encoding_static_url(self):
         self.assertEqual(
             _render_url("https://example.com/{player}?q={reason}", {
