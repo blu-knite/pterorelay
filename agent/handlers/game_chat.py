@@ -252,7 +252,7 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
     if author_name:
         embed.set_author(
             name=author_name[:256],
-            url=_render(author.get("url"), url_values),
+            url=_render_url(author.get("url"), url_values),
             icon_url=_render(author.get("icon_url"), url_values),
         )
     for field in config.get("fields") or []:
@@ -307,7 +307,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     locale = guild.get("locale", m_state.DEFAULT_LOCALE)
     player = discord.utils.escape_markdown(event.player or "?")
     server_name = m_access.configured_servers().get(server_id, server_id)
-    if isinstance(event.custom_output, dict):
+    if isinstance(getattr(event, "custom_output", None), dict):
         output = normalize_event_output(key, {"output": event.custom_output}, binding)
         if await _deliver_canonical_output(channel, output, event, server_name, binding):
             return
@@ -407,11 +407,22 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         text = translate("chat.death" if message else "chat.death_plain", locale, {"player": player, "message": message})
     else:
         text = translate(f"chat.{event.kind}", locale, {"player": player})
-    # Built-in events use the same canonical renderer as preset-defined events.
+    # Preserve the original event embed path when no output customization exists.
+    # Explicit canonical output, sender, or color settings opt into the shared renderer.
+    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
+    adapter_events = (binding.get("adapter_config") or {}).get("events", {})
+    configured_event = adapter_events.get(sender_key, {}) if isinstance(adapter_events, dict) else {}
+    configured_output = configured_event.get("output") if isinstance(configured_event, dict) else None
+    configured_sender = event_sender(binding, sender_key)
+    configured_colors = binding.get("event_colors") or {}
+    color_key = BUILTIN_COLOR.get(event.kind, "server")
+    if not isinstance(configured_output, dict) and configured_sender is None and color_key not in configured_colors:
+        await CHAT_RELAY.post_event(channel, text, event_color(event.kind, configured_colors))
+        return
+
     # Keep the localized legacy text as the fallback description so existing presets
     # retain their current wording while panel output overrides can replace any field.
-    color = event_color(event.kind, binding.get("event_colors"))
-    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
+    color = event_color(event.kind, configured_colors)
     default_output = {
         "format": "embed",
         "message": {"content": text},
