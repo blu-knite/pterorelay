@@ -103,7 +103,8 @@
             "name": {"type": "string", "maxLength": 80},
             "icon": {"type": "string", "maxLength": 500}
           }
-        }
+        },
+        "output": {"$ref": "event-output.schema.json#/$defs/output"}
       }
     }
   }
