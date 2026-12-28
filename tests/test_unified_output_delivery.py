@@ -123,6 +123,58 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.post_bot.await_args.kwargs["embed"].title, "Welcome Alice")
         self.post_embed.assert_not_awaited()
 
+    async def test_oversized_canonical_embed_is_rejected_and_reported(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "embed",
+                            "embed": {"description": "x" * 4097},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {}, clear=True), self.assertLogs("ptero-bot", level="WARNING"):
+            await game_chat.deliver_game_event("srv", binding, event)
+        self.assertIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+        self.assertIn("maximum 4096", game_chat.EVENT_OUTPUT_PROBLEMS[("srv", "join")])
+        self.post_bot.assert_not_awaited()
+        self.post_embed.assert_not_awaited()
+
+    async def test_valid_canonical_output_clears_previous_validation_problem(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "Welcome {player}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {("srv", "join"): "old failure"}, clear=True):
+            await game_chat.deliver_game_event("srv", binding, event)
+        self.assertNotIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+        self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice")
+
     async def test_native_game_chat_uses_panel_canonical_output(self):
         event = GameEvent(
             kind="chat",
