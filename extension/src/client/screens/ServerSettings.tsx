@@ -5,7 +5,12 @@ import { Button, ServerContentBlock, Spinner, http, httpErrorToHuman, toast, use
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
 type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
-type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification'; color?: string; cooldown?: number; priority?: number }> };
+type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{
+    id: string; name: string; enabled: boolean; pattern: string; message?: string;
+    format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification';
+    color?: string; cooldown?: number; priority?: number; embed_style?: EventStyle;
+    webhook?: { name?: string; icon?: string }; output?: EventOutput;
+}> };
 type EmbedField = { name: string; value: string; inline?: boolean };
 type EventStyle = { title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[]; output?: EventOutput };
 type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null; events?: Record<string, EventStyle>; chat_pattern?: string };
@@ -179,7 +184,8 @@ function customTriggerOutput(trigger: CustomTrigger): EventOutput {
     const webhook = trigger.webhook ?? {};
     const format = trigger.format === 'embed' ? 'embed' : 'plain';
     const sender = trigger.format === 'webhook' || Object.keys(webhook).length > 0
-        ? { mode: 'webhook' as const, ...(webhook.name ? { name: webhook.name } : {}), ...(webhook.icon ? { avatar_url: webhook.icon } : {}) }
+        ? { mode: 'webhook' as const, ...((webhook.name || (trigger.format === 'webhook' ? trigger.name : '')) ? { name: webhook.name || trigger.name } : {}),
+            ...(webhook.icon ? { avatar_url: webhook.icon } : {}) }
         : { mode: 'bot' as const };
     if (format === 'plain') return { format, message: { content: trigger.message ?? '{line}' }, sender };
     return {
