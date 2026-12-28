@@ -274,7 +274,9 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
         embed.set_footer(text=footer_text[:2048], icon_url=_render_url(footer.get("icon_url"), url_values))
     if config.get("timestamp") is True:
         embed.timestamp = datetime.now(timezone.utc)
-    return None, embed, username, avatar, webhook
+    message = output.get("message") if isinstance(output.get("message"), dict) else {}
+    content = _fill(message.get("content"), values)
+    return content, embed, username, avatar, webhook
 
 
 async def _deliver_canonical_output(channel: discord.TextChannel, output: dict, event, server_name: str, binding: dict) -> bool:
@@ -284,9 +286,9 @@ async def _deliver_canonical_output(channel: discord.TextChannel, output: dict, 
         return False
     if embed is not None:
         if webhook:
-            await CHAT_RELAY.post_embed(channel, embed, username=username, avatar_url=avatar)
+            await CHAT_RELAY.post_embed(channel, embed, text=content, username=username, avatar_url=avatar)
         else:
-            await CHAT_RELAY.post_bot(channel, embed=embed)
+            await CHAT_RELAY.post_bot(channel, text=content, embed=embed)
     elif content:
         if webhook:
             await CHAT_RELAY.post_plain(channel, content, username=username, avatar_url=avatar)
