@@ -1,12 +1,12 @@
 import config_helpers  # noqa: F401
 import unittest
 from contextlib import ExitStack
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
 import handlers.game_chat as game_chat
+from adapters.engine import GameEvent
 from adapters.registry import resolve
 
 
@@ -35,7 +35,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         ))
 
     async def test_custom_trigger_uses_canonical_bot_embed_and_message_content(self):
-        event = SimpleNamespace(
+        event = GameEvent(
             kind="custom",
             custom_name="moderation",
             custom_output={
