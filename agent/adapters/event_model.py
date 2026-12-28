@@ -54,6 +54,9 @@ def to_legacy(data: dict) -> dict:
                 "color": style.get("color") if embed else None,
                 "embed_style": {key: value for key, value in style.items() if key != "color"},
                 "webhook": event.get("webhook") or {},
+                # Preserve the canonical structure through the legacy engine adapter. Runtime
+                # delivery can then use one renderer without reconstructing output from old keys.
+                "output": normalize_event_output(name, event),
             })
     inbound["patterns"] = dict(inbound.get("patterns") or {})
     inbound["custom_triggers"] = custom
