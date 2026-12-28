@@ -195,7 +195,8 @@ function mergeCustomTriggers(base: unknown, overrides: unknown): CustomTrigger[]
             const index = order.indexOf(trigger.id);
             if (index >= 0) order.splice(index, 1);
         } else if (byId.has(trigger.id)) {
-            byId.set(trigger.id, { ...byId.get(trigger.id), ...trigger });
+            const existing = byId.get(trigger.id);
+            if (existing) byId.set(trigger.id, { ...existing, ...trigger });
         } else {
             order.push(trigger.id);
             byId.set(trigger.id, trigger);
@@ -569,8 +570,10 @@ function overridesFrom(defaults: AdapterConfig, form: Advanced): AdapterConfig |
     const customTriggers = JSON.parse(form.custom_triggers || '[]') as CustomTrigger[];
     if (!Array.isArray(customTriggers)) throw new Error('Custom triggers must be a JSON array.');
     const baseTriggers = defaults.in?.custom_triggers ?? [];
-    const baseById = new Map(baseTriggers.map((trigger) => [trigger.id, trigger]));
-    const currentById = new Map(customTriggers.map((trigger) => [trigger.id, trigger]));
+    const baseById = new Map<string, (typeof baseTriggers)[number]>();
+    const currentById = new Map<string, CustomTrigger>();
+    baseTriggers.forEach((trigger) => baseById.set(trigger.id, trigger));
+    customTriggers.forEach((trigger) => currentById.set(trigger.id, trigger));
     const triggerOverrides: CustomTrigger[] = [];
     for (const trigger of baseTriggers) {
         const current = currentById.get(trigger.id);
