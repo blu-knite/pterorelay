@@ -123,6 +123,49 @@ function integration(array $overrides = []): array
     ];
 }
 
+test('canonical event output is accepted and persisted without flattening embed or sender settings', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+    $output = [
+        'format' => 'embed',
+        'message' => ['content' => ''],
+        'embed' => [
+            'color' => '#5865F2',
+            'author' => ['name' => 'TargetCS', 'url' => 'https://example.com/{player}', 'icon_url' => 'https://example.com/icon.png'],
+            'title' => '{player} joined',
+            'description' => 'Welcome {player} to {server}',
+            'fields' => [['name' => 'Player', 'value' => '{player}', 'inline' => true]],
+            'thumbnail' => 'https://example.com/thumb.png',
+            'image' => 'https://example.com/banner.png',
+            'footer' => ['text' => 'TargetCS Gaming', 'icon_url' => 'https://example.com/footer.png'],
+            'timestamp' => true,
+        ],
+        'sender' => ['mode' => 'webhook', 'name' => 'TargetCS Relay', 'avatar_url' => 'https://example.com/avatar.png'],
+    ];
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => $output]]],
+    ]))->assertNoContent();
+
+    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
+    expect($stored['events']['join']['output'])->toBe($output);
+});
+
+test('canonical event output rejects non-https embed image URLs', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => [
+            'format' => 'embed',
+            'embed' => ['image' => 'http://example.com/banner.png'],
+            'sender' => ['mode' => 'bot'],
+        ]]],
+    ]))->assertUnprocessable();
+});
+
 test('the owner sees whether the bot of a linked Discord server is online', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     Support::bind($server, $this->guild);
