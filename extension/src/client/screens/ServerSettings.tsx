@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { EventOutputEditor, type EventOutput } from '../components/EventOutputEditor';
 import { Button, ServerContentBlock, Spinner, http, httpErrorToHuman, toast, useCurrentServerRequired, useExtensionTranslation } from '@pterodactyl/sdk';
 
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
@@ -6,7 +7,7 @@ type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'dea
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
 type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification'; color?: string; cooldown?: number; priority?: number }> };
 type EmbedField = { name: string; value: string; inline?: boolean };
-type EventStyle = { title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[] };
+type EventStyle = { title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[]; output?: EventOutput };
 type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null; events?: Record<string, EventStyle>; chat_pattern?: string };
 type PresetStatus = 'verified' | 'likely' | 'unverified';
 type AdapterEvent = {
@@ -79,10 +80,8 @@ const MODULES: ModuleDef[] = [
 ];
 function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn, outTemplate, onOutTemplate }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
-    colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
     outTemplate?: string; onOutTemplate?: (value: string) => void;
 }) {
@@ -271,28 +270,22 @@ function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
 }
 
 /** One card per event of the game's preset: its switch, its format (from the preset), and its options. */
-function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn, style, overridden, onStyle, onStyleReset, chatPattern, onChatPattern }: {
+function EventCard({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, chatIn, onChatIn, style, output, onOutput, overridden, chatPattern, onChatPattern }: {
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
     chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
-    style: EventStyle; overridden: boolean; onStyle: (patch: EventStyle) => void; onStyleReset: () => void;
+    style: EventStyle; output: EventOutput; onOutput: (value: EventOutput) => void; overridden: boolean;
     chatPattern: string; onChatPattern: (value: string) => void;
 }) {
     const isChat = event.id === 'chat';
-    const colorKey = BUILTIN_COLOR[event.id];
     const value = channelValues[event.id] ?? '';
-    const sender = senders[event.id] ?? {};
-    const title = style.title || humanEventName(event.id);
+    const title = output.embed?.title || style.title || humanEventName(event.id);
     const channelName = value && channels.some((channel) => channel.discord_id === value)
         ? channels.find((channel) => channel.discord_id === value)?.name : 'chat channel';
-    const senderMode = sender.mode ?? (event.webhook ? 'webhook' : 'bot');
-    const summary = [isChat ? 'Game chat' : event.embed ? 'Embed' : 'Plain message', channelName ?? 'chat channel', isChat ? (chatIn.sender === 'bot' ? 'Bot' : chatIn.sender === 'named' ? (chatIn.name || 'Named webhook') : 'Player identity') : senderMode === 'webhook' ? 'Webhook' : 'Bot'].join(' · ');
-    const fields = style.fields ?? [];
-    const setField = (index: number, patch: Partial<{ name: string; value: string; inline: boolean }>) =>
-        onStyle({ fields: fields.map((field, position) => (position === index ? { ...field, ...patch } : field)) });
+    const summary = [isChat ? 'Game chat' : output.format === 'embed' ? 'Embed' : 'Plain message', channelName ?? 'chat channel', isChat ? (chatIn.sender === 'bot' ? 'Bot' : chatIn.sender === 'named' ? (chatIn.name || 'Named webhook') : 'Player identity') : output.sender?.mode === 'webhook' ? 'Webhook' : 'Bot'].join(' · ');
     return (
         <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
             <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
@@ -310,14 +303,9 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
             <details className="prelay:text-sm">
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
-                    {event.embed && !isChat && (
-                        <EmbedEditor value={style} onChange={onStyle} disabled={disabled} showReset={overridden} onReset={onStyleReset} />
-                    )}
+                    {!isChat && <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />}
                     {event.embed && isChat && (
                         <span className="prelay:text-muted-foreground">Game chat uses the Game to Discord options below.</span>
-                    )}
-                    {event.webhook && (
-                        <span className="prelay:text-muted-foreground">Webhook (from the preset): {event.webhook.name ?? 'default name'}{event.webhook.icon ? ', with icon' : ''}</span>
                     )}
                     {!isChat && (
                         <label className="prelay:grid prelay:gap-1">
@@ -326,32 +314,6 @@ function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channe
                                 <option value="">Default (chat channel)</option>
                                 {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
                             </select>
-                        </label>
-                    )}
-                    {!isChat && (
-                        <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Sent as</span>
-                                <select className={fieldClass} value={sender.mode ?? (event.webhook ? 'webhook' : 'bot')} disabled={disabled}
-                                    onChange={(change) => onSender(event.id, { mode: change.target.value as 'bot' | 'webhook' })}>
-                                    <option value="bot">Bot</option>
-                                    <option value="webhook">Webhook (name and icon)</option>
-                                </select>
-                            </label>
-                            {sender.mode === 'webhook' && (
-                                <>
-                                    <input className={fieldClass} disabled={disabled} maxLength={80} placeholder="Name (blank uses the server name)"
-                                        value={sender.name ?? ''} onChange={(change) => onSender(event.id, { name: change.target.value })} />
-                                    <input className={fieldClass} disabled={disabled} maxLength={500} placeholder="Icon URL (https, optional)"
-                                        value={sender.icon ?? ''} onChange={(change) => onSender(event.id, { icon: change.target.value })} />
-                                </>
-                            )}
-                        </div>
-                    )}
-                    {colorKey && event.embed && (
-                        <label className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
-                            <input type="color" disabled={disabled} value={colors[colorKey]} onChange={(change) => onColor(colorKey, change.target.value.toUpperCase())} />
-                            {colorKey} colour
                         </label>
                     )}
                     {isChat && (
@@ -496,6 +458,31 @@ function advancedFrom(defaults: AdapterConfig, overrides: AdapterConfig | null):
 }
 
 /** Only the fields that differ from the preset are stored as overrides. */
+function effectiveOutput(event: AdapterEvent, style: EventStyle, legacySender?: EventSender): EventOutput {
+    if (style.output) return style.output;
+    const mode = legacySender?.mode ?? (event.webhook ? 'webhook' : 'bot');
+    const output: EventOutput = {
+        format: event.embed ? 'embed' : 'plain',
+        message: { content: event.message ?? '' },
+        sender: mode === 'webhook'
+            ? { mode, ...(legacySender?.name || event.webhook?.name ? { name: legacySender?.name ?? event.webhook?.name } : {}),
+                ...(legacySender?.icon || event.webhook?.icon ? { avatar_url: legacySender?.icon ?? event.webhook?.icon } : {}) }
+            : { mode: 'bot' },
+    };
+    if (event.embed) {
+        output.embed = {
+            color: style.color ?? '#5865F2',
+            title: style.title,
+            description: event.message ?? '',
+            ...(style.author_name || style.author_icon ? { author: { name: style.author_name, icon_url: style.author_icon } } : {}),
+            ...(style.fields ? { fields: style.fields } : {}),
+            ...(style.thumbnail ? { thumbnail: style.thumbnail } : {}),
+            ...(style.footer || style.footer_icon ? { footer: { text: style.footer, icon_url: style.footer_icon } } : {}),
+        };
+    }
+    return output;
+}
+
 /** The embed style an event posts with: the panel's override if set, else the preset's. */
 function effectiveStyle(event: AdapterEvent, overrides: Record<string, EventStyle>): EventStyle {
     return overrides[event.id] ?? event.embed_style ?? {};
@@ -842,16 +829,14 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 ))}
                 {(adapter.events ?? []).map((event) => (
                     <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
-                        onToggle={() => toggleFeature(event.id)} colors={colors}
-                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))}
+                        onToggle={() => toggleFeature(event.id)}
                         channels={channels} channelValues={eventChannels}
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
-                        senders={eventSenders}
-                        onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
                         chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))}
-                        style={effectiveStyle(event, eventStyles)} overridden={event.id in eventStyles}
-                        onStyle={(patch) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), ...patch } }))}
-                        onStyleReset={() => setEventStyles((current) => { const next = { ...current }; delete next[event.id]; return next; })}
+                        style={effectiveStyle(event, eventStyles)}
+                        output={effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id])}
+                        onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
+                        overridden={event.id in eventStyles}
                         chatPattern={chatPattern} onChatPattern={setChatPattern} />
                 ))}
             </div>
