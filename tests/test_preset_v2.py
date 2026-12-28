@@ -3,7 +3,7 @@ import json
 import unittest
 
 from adapters import validation
-from adapters.engine import dialect_for, parse_line
+from adapters.engine import dialect_for, merge_custom_triggers, parse_line
 from adapters.event_model import normalize_event_output, to_legacy
 from adapters.registry import PRESET_DIR, presets
 
@@ -24,6 +24,34 @@ def canon(data):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_custom_trigger_overrides_can_remove_preset_triggers(self):
+        base = [
+            {"id": "keep", "name": "keep", "enabled": True, "pattern": "^KEEP$"},
+            {"id": "remove", "name": "remove", "enabled": True, "pattern": "^REMOVE$"},
+        ]
+        overrides = [
+            {"id": "remove", "remove": True},
+            {"id": "keep", "message": "Updated"},
+            {"id": "new", "name": "new", "enabled": True, "pattern": "^NEW$"},
+        ]
+
+        merged = merge_custom_triggers(base, overrides)
+
+        self.assertEqual([item["id"] for item in merged], ["keep", "new"])
+        self.assertEqual(merged[0]["message"], "Updated")
+
+    def test_dialect_omits_removed_preset_custom_triggers(self):
+        preset = {
+            "id": "demo", "name": "Demo", "out": {},
+            "in": {"custom_triggers": [
+                {"id": "keep", "name": "keep", "enabled": True, "pattern": "^KEEP$"},
+                {"id": "remove", "name": "remove", "enabled": True, "pattern": "^REMOVE$"},
+            ]},
+        }
+        dialect = dialect_for(preset, {"in": {"custom_triggers": [{"id": "remove", "remove": True}]}})
+
+        self.assertEqual([item["id"] for item, _ in dialect.custom_triggers], ["keep"])
+
     def test_every_migrated_preset_is_version_2(self):
         for path in PRESETS:
             with self.subTest(preset=path.name):
