@@ -83,7 +83,7 @@ const MODULES: ModuleDef[] = [
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
         colors: ['server'], senders: true, channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatOutput, onChatOutput, outTemplate, onOutTemplate }: {
+function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, outTemplate, onOutTemplate }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: Partial<EventSender>) => void;
