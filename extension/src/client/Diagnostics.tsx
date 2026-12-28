@@ -1,3 +1,5 @@
+import { useMemo, useState } from 'react';
+
 export type Bot = {
     id: string | null; name: string | null; application_id: string | null;
     message_content: boolean | null; guild_count: number | null; latency_ms: number | null;
@@ -14,24 +16,71 @@ export type OverviewInfo = {
 };
 const card = 'prelay:grid prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-card prelay:p-6 prelay:text-foreground';
 const link = 'prelay:underline';
+const control = 'prelay:min-h-9 prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-sm prelay:text-foreground';
 
 export function Diagnostics({ overview }: { overview: OverviewInfo }) {
-    const problems = overview.agents.flatMap((agent) => (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })));
+    const [agentFilter, setAgentFilter] = useState('all');
+    const [kindFilter, setKindFilter] = useState('all');
+    const [query, setQuery] = useState('');
+    const entries = useMemo(() => overview.agents.flatMap((agent) =>
+        (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })),
+    ), [overview.agents]);
+    const kinds = [...new Set(entries.map(({ problem }) => problem.kind))].sort();
+    const filtered = entries.filter(({ agent, problem }) => {
+        if (agentFilter !== 'all' && agent.public_id !== agentFilter) return false;
+        if (kindFilter !== 'all' && problem.kind !== kindFilter) return false;
+        const needle = query.trim().toLocaleLowerCase();
+        if (!needle) return true;
+        return [agent.name, problem.kind, problem.message, problem.server ?? '', problem.guild ?? '']
+            .some((value) => value.toLocaleLowerCase().includes(needle));
+    });
+    const groups = overview.agents.map((agent) => ({
+        agent,
+        problems: filtered.filter((entry) => entry.agent.public_id === agent.public_id).map((entry) => entry.problem),
+    })).filter((group) => group.problems.length > 0);
     const stats = overview.agents.map((agent) => agent.diagnostics).filter(Boolean);
     const server = (uuid: string | null) => uuid && overview.servers?.[uuid] ? overview.servers[uuid] : null;
     return <section className={card}>
-        <h2 className="prelay:text-lg prelay:font-semibold">Diagnostics</h2>
+        <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:justify-between prelay:gap-2">
+            <h2 className="prelay:text-lg prelay:font-semibold">Diagnostics</h2>
+            <span className="prelay:text-sm prelay:text-muted-foreground">{filtered.length} of {entries.length} problem(s)</span>
+        </div>
         {stats.length > 0 && <p className="prelay:text-sm prelay:text-muted-foreground">
             Reading {stats.reduce((sum, item) => sum + (item?.relayed ?? 0), 0)} server console(s), {stats.reduce((sum, item) => sum + (item?.live ?? 0), 0)} working: {stats.reduce((sum, item) => sum + (item?.websocket ?? 0), 0)} via the Wings websocket, the rest by polling.
         </p>}
-        {problems.length === 0 ? <p className="prelay:text-sm">✓ No problems reported by the agent.</p>
-            : <ul className="prelay:grid prelay:gap-2 prelay:text-sm">{problems.map(({ agent, problem }, index) => {
-                const target = server(problem.server);
-                return <li key={`${agent.public_id}-${index}`} className="prelay:rounded prelay:border prelay:border-border prelay:p-3">
-                    <div className="prelay:font-medium">{target ? <a className={link} href={`/server/${target.identifier}/discord`}>{target.name}</a> : problem.server ?? agent.name}</div>
-                    <div>{problem.message}</div>
-                    {problem.since && <div className="prelay:text-xs prelay:text-muted-foreground">Since {new Date(problem.since).toLocaleString()}</div>}
-                </li>;
-            })}</ul>}
+        {entries.length > 0 && <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_2fr]">
+            <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Agent
+                <select className={control} value={agentFilter} onChange={(event) => setAgentFilter(event.target.value)}>
+                    <option value="all">All agents</option>
+                    {overview.agents.filter((agent) => agent.diagnostics?.problems?.length).map((agent) => <option key={agent.public_id} value={agent.public_id}>{agent.name}</option>)}
+                </select>
+            </label>
+            <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Problem type
+                <select className={control} value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}>
+                    <option value="all">All types</option>
+                    {kinds.map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
+                </select>
+            </label>
+            <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Search
+                <input className={control} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Server, guild, or message" />
+            </label>
+        </div>}
+        {entries.length === 0 ? <p className="prelay:text-sm">No problems reported by any agent.</p>
+            : filtered.length === 0 ? <p className="prelay:text-sm prelay:text-muted-foreground">No problems match these filters.</p>
+            : <div className="prelay:grid prelay:gap-4">{groups.map(({ agent, problems }) => <section key={agent.public_id} className="prelay:grid prelay:gap-2">
+                <h3 className="prelay:text-sm prelay:font-semibold">{agent.name} <span className="prelay:font-normal prelay:text-muted-foreground">({problems.length})</span></h3>
+                <ul className="prelay:grid prelay:gap-2 prelay:text-sm">{problems.map((problem, index) => {
+                    const target = server(problem.server);
+                    return <li key={`${agent.public_id}-${problem.kind}-${problem.server ?? 'global'}-${problem.since ?? index}-${index}`} className="prelay:rounded prelay:border prelay:border-border prelay:p-3">
+                        <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-2">
+                            <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{problem.kind.replaceAll('_', ' ')}</span>
+                            <span className="prelay:font-medium">{target ? <a className={link} href={`/server/${target.identifier}/discord`}>{target.name}</a> : problem.server ?? 'Agent-wide'}</span>
+                            {problem.guild && <span className="prelay:text-xs prelay:text-muted-foreground">Guild {problem.guild}</span>}
+                        </div>
+                        <p className="prelay:mt-1">{problem.message}</p>
+                        {problem.since && <div className="prelay:mt-1 prelay:text-xs prelay:text-muted-foreground">Since {new Date(problem.since).toLocaleString()}</div>}
+                    </li>;
+                })}</ul>
+            </section>)}</div>}
     </section>;
 }
