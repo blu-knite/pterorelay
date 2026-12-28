@@ -211,5 +211,97 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.post_plain.assert_not_awaited()
 
 
+    async def test_builtin_event_uses_canonical_plain_webhook_sender(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "Welcome {player}"},
+                            "sender": {
+                                "mode": "webhook",
+                                "name": "Server {server}",
+                                "avatar_url": "https://example.com/{player}.png",
+                            },
+                        }
+                    }
+                }
+            },
+        }
+
+        await game_chat.deliver_game_event("srv", binding, event)
+
+        self.post_plain.assert_awaited_once_with(
+            self.channel,
+            "Welcome Alice",
+            username="Server TargetCS",
+            avatar_url="https://example.com/Alice.png",
+        )
+        self.post_bot.assert_not_awaited()
+
+    async def test_native_game_chat_uses_canonical_embed_webhook_with_message_content(self):
+        event = GameEvent(
+            kind="chat", custom_name=None, custom_output=None, player="Alice Smith",
+            message="hello", rank=None, raw="Alice Smith: hello", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "chat": {
+                        "output": {
+                            "format": "embed",
+                            "message": {"content": "Game chat"},
+                            "embed": {"title": "{player}", "description": "{message}"},
+                            "sender": {
+                                "mode": "webhook",
+                                "name": "Player {player}",
+                                "avatar_url": "https://example.com/{player}.png",
+                            },
+                        }
+                    }
+                }
+            },
+        }
+
+        await game_chat.deliver_game_event("srv", binding, event)
+
+        self.post_embed.assert_awaited_once()
+        args, kwargs = self.post_embed.await_args
+        self.assertIs(args[0], self.channel)
+        self.assertEqual(args[1].title, "Alice Smith")
+        self.assertEqual(args[1].description, "hello")
+        self.assertEqual(kwargs, {
+            "text": "Game chat",
+            "username": "Player Alice Smith",
+            "avatar_url": "https://example.com/Alice%20Smith.png",
+        })
+        self.post_bot.assert_not_awaited()
+
+    async def test_builtin_event_without_canonical_settings_keeps_legacy_delivery(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+        }
+
+        await game_chat.deliver_game_event("srv", binding, event)
+
+        self.post_embed.assert_not_awaited()
+        self.post_bot.assert_not_awaited()
+        self.channel.send.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
