@@ -143,12 +143,13 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 }
             },
         }
-        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {}, clear=True), self.assertLogs("ptero-bot", level="WARNING"):
-            await game_chat.deliver_game_event("srv", binding, event)
-        self.assertIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
-        self.assertIn("maximum 4096", game_chat.EVENT_OUTPUT_PROBLEMS[("srv", "join")])
-        self.post_bot.assert_not_awaited()
-        self.post_embed.assert_not_awaited()
+        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {}, clear=True):
+            with self.assertLogs("ptero-bot", level="WARNING"):
+                await game_chat.deliver_game_event("srv", binding, event)
+            self.assertIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+            self.assertIn("maximum 4096", game_chat.EVENT_OUTPUT_PROBLEMS[("srv", "join")])
+            self.post_bot.assert_not_awaited()
+            self.post_embed.assert_not_awaited()
 
     async def test_valid_canonical_output_clears_previous_validation_problem(self):
         event = GameEvent(
