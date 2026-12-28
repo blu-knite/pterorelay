@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 import handlers.game_chat as game_chat
+from adapters.registry import resolve
 
 
 class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -50,7 +51,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             raw="moderation event",
         )
 
-        await game_chat.deliver_game_event("srv", {"guild_id": "guild"}, event)
+        await game_chat.deliver_game_event("srv", {"guild_id": "guild", "dialect": resolve("minecraft-java")}, event)
 
         self.post_bot.assert_awaited_once()
         kwargs = self.post_bot.await_args.kwargs
@@ -102,6 +103,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         )
         binding = {
             "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
             "adapter_config": {
                 "events": {
                     "join": {
