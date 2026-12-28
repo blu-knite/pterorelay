@@ -206,7 +206,7 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
     try {
         const parsed: unknown = JSON.parse(value || '[]');
         if (!Array.isArray(parsed)) throw new Error('Custom triggers must be a JSON array.');
-        triggers = parsed as CustomTrigger[];
+        triggers = parsed.filter((item): item is CustomTrigger => Boolean(item) && typeof item === 'object' && !Array.isArray(item));
     } catch (error) {
         parseError = (error as Error).message;
     }
