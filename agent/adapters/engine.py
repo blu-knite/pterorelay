@@ -360,6 +360,11 @@ def merge_custom_triggers(base: object, overrides: object) -> list:
     for item in overrides if isinstance(overrides, list) else []:
         if isinstance(item, dict) and item.get("id"):
             key = str(item["id"])
+            if item.get("remove") is True:
+                by_id.pop(key, None)
+                if key in order:
+                    order.remove(key)
+                continue
             if key in by_id:
                 by_id[key] = {**by_id[key], **item}
             else:
