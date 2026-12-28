@@ -33,7 +33,15 @@ def _validator() -> Draft202012Validator:
 
 @lru_cache(maxsize=1)
 def _validator_v2() -> Draft202012Validator:
-    return Draft202012Validator(json.loads(SCHEMA_V2_PATH.read_text(encoding="utf-8")))
+    schema = json.loads(SCHEMA_V2_PATH.read_text(encoding="utf-8"))
+    output_schema = json.loads(
+        SCHEMA_V2_PATH.with_name("event-output.schema.json").read_text(encoding="utf-8")
+    )
+    schema.setdefault("$defs", {})["event_output"] = output_schema["$defs"]["output"]
+    schema_text = json.dumps(schema).replace(
+        "event-output.schema.json#/$defs/output", "#/$defs/event_output"
+    )
+    return Draft202012Validator(json.loads(schema_text))
 
 
 def _is_regex(text: str) -> bool:
