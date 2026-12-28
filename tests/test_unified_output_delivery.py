@@ -1,0 +1,159 @@
+import config_helpers  # noqa: F401
+import unittest
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import discord
+
+import handlers.game_chat as game_chat
+
+
+class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.channel = Mock(spec=discord.TextChannel)
+        self.stack.enter_context(patch.object(
+            game_chat.m_client.bot, "get_channel", return_value=self.channel
+        ))
+        self.stack.enter_context(patch.object(
+            game_chat.m_channels, "event_channel_id", return_value="123"
+        ))
+        self.stack.enter_context(patch.object(
+            game_chat.m_access, "configured_servers", return_value={"srv": "TargetCS"}
+        ))
+        self.post_bot = self.stack.enter_context(patch.object(
+            game_chat.CHAT_RELAY, "post_bot", new_callable=AsyncMock
+        ))
+        self.post_embed = self.stack.enter_context(patch.object(
+            game_chat.CHAT_RELAY, "post_embed", new_callable=AsyncMock
+        ))
+        self.post_plain = self.stack.enter_context(patch.object(
+            game_chat.CHAT_RELAY, "post_plain", new_callable=AsyncMock
+        ))
+
+    async def test_custom_trigger_uses_canonical_bot_embed_and_message_content(self):
+        event = SimpleNamespace(
+            kind="custom",
+            custom_name="moderation",
+            custom_output={
+                "format": "embed",
+                "message": {"content": "Context: {reason}"},
+                "embed": {"title": "Action for {player}"},
+                "sender": {"mode": "bot"},
+            },
+            custom_captures={"player": "Alice", "reason": "griefing"},
+            player="Alice",
+            message=None,
+            rank=None,
+            raw="moderation event",
+        )
+
+        await game_chat.deliver_game_event("srv", {"guild_id": "guild"}, event)
+
+        self.post_bot.assert_awaited_once()
+        kwargs = self.post_bot.await_args.kwargs
+        self.assertEqual(kwargs["text"], "Context: griefing")
+        self.assertEqual(kwargs["embed"].title, "Action for Alice")
+        self.post_embed.assert_not_awaited()
+        self.post_plain.assert_not_awaited()
+
+    async def test_custom_trigger_uses_canonical_webhook_sender(self):
+        event = SimpleNamespace(
+            kind="custom",
+            custom_name="moderation",
+            custom_output={
+                "format": "plain",
+                "message": {"content": "{player}: {reason}"},
+                "sender": {
+                    "mode": "webhook",
+                    "name": "Moderator",
+                    "avatar_url": "https://example.com/{player}.png",
+                },
+            },
+            custom_captures={"player": "Alice Smith", "reason": "griefing"},
+            player="Alice Smith",
+            message=None,
+            rank=None,
+            raw="moderation event",
+        )
+
+        await game_chat.deliver_game_event("srv", {"guild_id": "guild"}, event)
+
+        self.post_plain.assert_awaited_once_with(
+            self.channel,
+            "Alice Smith: griefing",
+            username="Moderator",
+            avatar_url="https://example.com/Alice%20Smith.png",
+        )
+        self.post_bot.assert_not_awaited()
+
+    async def test_builtin_event_uses_panel_canonical_output(self):
+        event = SimpleNamespace(
+            kind="join",
+            custom_name=None,
+            custom_output=None,
+            player="Alice",
+            message=None,
+            rank=None,
+            raw="Alice joined",
+            custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "embed",
+                            "embed": {"title": "Welcome {player}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+
+        await game_chat.deliver_game_event("srv", binding, event)
+
+        self.post_bot.assert_awaited_once()
+        self.assertEqual(self.post_bot.await_args.kwargs["embed"].title, "Welcome Alice")
+        self.post_embed.assert_not_awaited()
+
+    async def test_native_game_chat_uses_panel_canonical_output(self):
+        event = SimpleNamespace(
+            kind="chat",
+            custom_name=None,
+            custom_output=None,
+            player="Alice",
+            message="hello",
+            rank=None,
+            raw="Alice: hello",
+            custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "adapter_config": {
+                "events": {
+                    "chat": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "[{server}] {player}: {message}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+
+        await game_chat.deliver_game_event("srv", binding, event)
+
+        self.post_bot.assert_awaited_once_with(
+            self.channel, text="[TargetCS] Alice: hello"
+        )
+        self.post_plain.assert_not_awaited()
+
+
+if __name__ == "__main__":
+    unittest.main()
