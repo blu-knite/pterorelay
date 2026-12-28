@@ -147,10 +147,12 @@ class ChatRelay:
             await self._send_as(channel, content=content, username=username, avatar_url=avatar_url)
 
     async def post_embed(
-        self, channel: discord.TextChannel, embed: discord.Embed, *, username: str | None = None,
-        avatar_url: str | None = None,
+        self, channel: discord.TextChannel, embed: discord.Embed, *, text: str | None = None,
+        username: str | None = None, avatar_url: str | None = None,
     ) -> None:
-        await self._send_as(channel, embed=embed, username=username, avatar_url=avatar_url)
+        """Send an embed with optional accompanying message content."""
+        content = sanitize(text, 1800) if text else None
+        await self._send_as(channel, content=content, embed=embed, username=username, avatar_url=avatar_url)
 
     async def post_event(self, channel: discord.TextChannel, text: str, color: int) -> None:
         await channel.send(
