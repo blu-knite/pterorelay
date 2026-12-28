@@ -436,31 +436,6 @@ test('the owner sees which chat channels other servers use, without their names'
         ->and($response->getContent())->not->toContain($third->name);
 });
 
-,
-                'message' => '{line}',
-                'format' => 'plain',
-                'destination' => 'notification',
-                'output' => $triggerOutput,
-            ]]],
-        ],
-    ]))->assertNoContent();
-
-    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
-    expect($stored['events']['chat']['output']['embed']['image'])->toBe('https://example.com/chat.png')
-        ->and($stored['in']['custom_triggers'][0]['output']['message']['content'])->toBe('[{server}] {player}: {reason}');
-});
-
-test('canonical custom trigger output rejects non-https image URLs', function (): void {
-    [$owner, $server] = $this->generateTestAccount();
-    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
-
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
-        'chat_enabled' => false,
-        'adapter_config' => ['in' => ['custom_triggers' => [[
-            'id' => 'moderation-kick',
-            'name' => 'kick',
-            'enabled' => true,
-            'pattern' => '^KICK (?P<player>.+)
 test('the owner sees whether the bot of a linked Discord server is online', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     Support::bind($server, $this->guild);
