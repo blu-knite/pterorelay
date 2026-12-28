@@ -133,7 +133,7 @@ function ModuleCard({ module, enabled, disabled, onToggle, channels, channelValu
     );
 }
 
-/** Built-in events share the colour settings of the event colours. */
+/** Maps built-in events to legacy colour keys during migration to canonical outputs. */
 const BUILTIN_COLOR: Record<string, EventKey> = {
     join: 'join', leave: 'leave', death: 'death', advancement: 'advancement', broadcast: 'broadcast',
     server_ready: 'server', server_stop: 'server',
@@ -901,7 +901,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         style={effectiveStyle(event, eventStyles)}
                         output={event.id === 'chat'
                             ? effectiveChatOutput(chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url)
-                            : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id])}
+                            : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id] ?? eventSenders[event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id])}
                         onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
                         overridden={event.id in eventStyles}
                         chatPattern={chatPattern} onChatPattern={setChatPattern} />
