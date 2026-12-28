@@ -37,7 +37,11 @@ def _validator_v2() -> Draft202012Validator:
     output_schema = json.loads(
         SCHEMA_V2_PATH.with_name("event-output.schema.json").read_text(encoding="utf-8")
     )
-    schema.setdefault("$defs", {})["event_output"] = output_schema["$defs"]["output"]
+    schema_defs = schema.setdefault("$defs", {})
+    schema_defs.update({
+        key: value for key, value in output_schema["$defs"].items() if key != "output"
+    })
+    schema_defs["event_output"] = output_schema["$defs"]["output"]
     schema_text = json.dumps(schema).replace(
         "event-output.schema.json#/$defs/output", "#/$defs/event_output"
     )
