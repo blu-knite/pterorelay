@@ -108,6 +108,30 @@ test('the heartbeat syncs guilds and channels and skips guilds of other agents',
         ->and(DB::table('ext_pterorelay_guilds')->where('discord_id', '999999999999999999')->value('agent_id'))->toBe($other->id);
 });
 
+test('heartbeat diagnostics are persisted and cleared when an agent reports recovery', function (): void {
+    $problem = [
+        'kind' => 'event_output',
+        'server' => $this->server->uuid,
+        'guild' => null,
+        'message' => 'Event output exceeds the Discord embed description maximum 4096.',
+        'since' => '2026-12-29T00:00:00+00:00',
+    ];
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(json_decode($this->agent->fresh()->diagnostics, true))
+        ->toMatchArray(['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1]);
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(json_decode($this->agent->fresh()->diagnostics, true))
+        ->toMatchArray(['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1]);
+});
+
 test('config lists linked servers but never the agent\'s own server', function (): void {
     [, $own] = $this->generateTestAccount();
     Support::bind($this->server, $this->guild);
