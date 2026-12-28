@@ -182,7 +182,7 @@ def _render_url(template: object, values: dict) -> str | None:
         value = values.get(found.group(1))
         return urllib.parse.quote(str(value), safe="") if value not in (None, "") else ""
 
-    return re.sub(r"\\{(\\w+)\\}", replace, template).strip() or None
+    return re.sub(r"\{(\w+)\}", replace, template).strip() or None
 
 
 def _fill(template: object, values: dict) -> str | None:
