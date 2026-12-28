@@ -414,10 +414,11 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     adapter_events = (binding.get("adapter_config") or {}).get("events", {})
     configured_event = adapter_events.get(sender_key, {}) if isinstance(adapter_events, dict) else {}
     configured_output = configured_event.get("output") if isinstance(configured_event, dict) else None
-    configured_sender = event_sender(binding, sender_key)
+    sender_settings = binding.get("event_senders") if isinstance(binding.get("event_senders"), dict) else {}
+    configured_sender = sender_settings.get(sender_key)
     configured_colors = binding.get("event_colors") or {}
     color_key = BUILTIN_COLOR.get(event.kind, "server")
-    if not isinstance(configured_output, dict) and configured_sender is None and color_key not in configured_colors:
+    if not isinstance(configured_output, dict) and not isinstance(configured_sender, dict) and color_key not in configured_colors:
         await CHAT_RELAY.post_event(channel, text, event_color(event.kind, configured_colors))
         return
 
