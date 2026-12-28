@@ -142,7 +142,7 @@ def build_embed(style: dict, description: str, colour: int, values: dict, url_va
         name = _fill(field.get("name"), field_values)
         value = _fill(field.get("value"), field_values)
         if name and value:
-            embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+            embed.add_field(name=name, value=value, inline=bool(field.get("inline")))
     return embed
 
 
@@ -245,14 +245,14 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
     embed = discord.Embed(
         title=_fill(config.get("title"), values),
         url=_render_url(config.get("url"), url_values),
-        description=description[:4096] if description else None,
+        description=description if description else None,
         color=color,
     )
     author = config.get("author") if isinstance(config.get("author"), dict) else {}
     author_name = _fill(author.get("name"), values)
     if author_name:
         embed.set_author(
-            name=author_name[:256],
+            name=author_name,
             url=_render_url(author.get("url"), url_values),
             icon_url=_render_url(author.get("icon_url"), url_values),
         )
@@ -271,7 +271,7 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
     footer = config.get("footer") if isinstance(config.get("footer"), dict) else {}
     footer_text = _fill(footer.get("text"), values)
     if footer_text:
-        embed.set_footer(text=footer_text[:2048], icon_url=_render_url(footer.get("icon_url"), url_values))
+        embed.set_footer(text=footer_text, icon_url=_render_url(footer.get("icon_url"), url_values))
     if config.get("timestamp") is True:
         embed.timestamp = datetime.now(timezone.utc)
     message = output.get("message") if isinstance(output.get("message"), dict) else {}
