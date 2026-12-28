@@ -61,7 +61,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.post_plain.assert_not_awaited()
 
     async def test_custom_trigger_uses_canonical_webhook_sender(self):
-        event = SimpleNamespace(
+        event = GameEvent(
             kind="custom",
             custom_name="moderation",
             custom_output={
@@ -91,7 +91,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.post_bot.assert_not_awaited()
 
     async def test_builtin_event_uses_panel_canonical_output(self):
-        event = SimpleNamespace(
+        event = GameEvent(
             kind="join",
             custom_name=None,
             custom_output=None,
@@ -124,7 +124,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.post_embed.assert_not_awaited()
 
     async def test_native_game_chat_uses_panel_canonical_output(self):
-        event = SimpleNamespace(
+        event = GameEvent(
             kind="chat",
             custom_name=None,
             custom_output=None,
