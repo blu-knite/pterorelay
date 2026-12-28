@@ -8,7 +8,7 @@ type OutConfig = { template?: string | null; style?: string; escape?: string; ma
 type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{
     id: string; name: string; enabled: boolean; pattern: string; message?: string;
     format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification';
-    color?: string; cooldown?: number; priority?: number; embed_style?: EventStyle;
+    color?: string; cooldown?: number; priority?: number; remove?: boolean; embed_style?: EventStyle;
     webhook?: { name?: string; icon?: string }; output?: EventOutput;
 }> };
 type EmbedField = { name: string; value: string; inline?: boolean };
@@ -174,9 +174,35 @@ function humanEventName(id: string): string {
 type CustomTrigger = {
     id: string; name: string; enabled: boolean; pattern: string; message?: string;
     format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification';
-    color?: string; cooldown?: number; priority?: number;
+    color?: string; cooldown?: number; priority?: number; remove?: boolean;
     embed_style?: EventStyle; webhook?: { name?: string; icon?: string }; output?: EventOutput;
 };
+
+function mergeCustomTriggers(base: unknown, overrides: unknown): CustomTrigger[] {
+    const order: string[] = [];
+    const byId = new Map<string, CustomTrigger>();
+    for (const item of Array.isArray(base) ? base : []) {
+        if (!item || typeof item !== 'object' || typeof (item as CustomTrigger).id !== 'string') continue;
+        const trigger = item as CustomTrigger;
+        if (!byId.has(trigger.id)) order.push(trigger.id);
+        byId.set(trigger.id, trigger);
+    }
+    for (const item of Array.isArray(overrides) ? overrides : []) {
+        if (!item || typeof item !== 'object' || typeof (item as CustomTrigger).id !== 'string') continue;
+        const trigger = item as CustomTrigger;
+        if (trigger.remove === true) {
+            byId.delete(trigger.id);
+            const index = order.indexOf(trigger.id);
+            if (index >= 0) order.splice(index, 1);
+        } else if (byId.has(trigger.id)) {
+            byId.set(trigger.id, { ...byId.get(trigger.id), ...trigger });
+        } else {
+            order.push(trigger.id);
+            byId.set(trigger.id, trigger);
+        }
+    }
+    return order.map((id) => byId.get(id)).filter((item): item is CustomTrigger => Boolean(item));
+}
 
 function customTriggerOutput(trigger: CustomTrigger): EventOutput {
     if (trigger.output) return trigger.output;
@@ -455,7 +481,7 @@ function advancedFrom(defaults: AdapterConfig, overrides: AdapterConfig | null):
         line_prefix: input.line_prefix ?? '',
         patterns: Object.fromEntries(PATTERN_KEYS.map((key) => [key, patterns[key] ?? ''])) as Record<PatternKey, string>,
         ignore: (input.ignore ?? []).join('\n'),
-        custom_triggers: JSON.stringify(input.custom_triggers ?? [], null, 2),
+        custom_triggers: JSON.stringify(mergeCustomTriggers(defaults.in?.custom_triggers, overrides?.in?.custom_triggers), null, 2),
         avatar_url: (overrides?.avatar_url ?? defaults.avatar_url) ?? '',
     };
 }
@@ -540,9 +566,21 @@ function overridesFrom(defaults: AdapterConfig, form: Advanced): AdapterConfig |
     PATTERN_KEYS.forEach((key) => { if (form.patterns[key] !== base.patterns[key]) patterns[key] = form.patterns[key]; });
     if (Object.keys(patterns).length) input.patterns = patterns;
     if (form.ignore !== base.ignore) input.ignore = form.ignore.split('\n').map((line) => line.trim()).filter(Boolean);
-    const customTriggers = JSON.parse(form.custom_triggers || '[]');
+    const customTriggers = JSON.parse(form.custom_triggers || '[]') as CustomTrigger[];
     if (!Array.isArray(customTriggers)) throw new Error('Custom triggers must be a JSON array.');
-    if (JSON.stringify(customTriggers) !== JSON.stringify((defaults.in?.custom_triggers ?? []))) input.custom_triggers = customTriggers;
+    const baseTriggers = defaults.in?.custom_triggers ?? [];
+    const baseById = new Map(baseTriggers.map((trigger) => [trigger.id, trigger]));
+    const currentById = new Map(customTriggers.map((trigger) => [trigger.id, trigger]));
+    const triggerOverrides: CustomTrigger[] = [];
+    for (const trigger of baseTriggers) {
+        const current = currentById.get(trigger.id);
+        if (!current) triggerOverrides.push({ id: trigger.id, remove: true } as CustomTrigger);
+        else if (JSON.stringify(current) !== JSON.stringify(trigger)) triggerOverrides.push(current);
+    }
+    for (const trigger of customTriggers) {
+        if (!baseById.has(trigger.id)) triggerOverrides.push(trigger);
+    }
+    if (triggerOverrides.length) input.custom_triggers = triggerOverrides;
     const config: AdapterConfig = {};
     if (Object.keys(out).length) config.out = out;
     if (Object.keys(input).length) config.in = input;
