@@ -204,11 +204,15 @@ class CanonicalOutputRendererTests(unittest.TestCase):
             },
         }
         output = normalize_event_output("chat", {}, binding)
+        event = SimpleNamespace(
+            kind="chat", player="Alice Smith", message="hello", rank=None,
+            raw="Alice Smith: hello", custom_captures={},
+        )
         content, embed, username, avatar, webhook = _render_canonical_output(
-            output, self.event, "TargetCS", binding
+            output, event, "TargetCS", binding
         )
 
-        self.assertEqual(content, "CANONICAL Alice Smith: ")
+        self.assertEqual(content, "CANONICAL Alice Smith: hello")
         self.assertIsNone(embed)
         self.assertIsNone(username)
         self.assertIsNone(avatar)
