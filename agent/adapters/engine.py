@@ -345,9 +345,10 @@ def _cached_dialect(serialized: str) -> Dialect:
 
 
 def merge_custom_triggers(base: object, overrides: object) -> list:
-    """Custom triggers merge by id: an override with a known id updates that trigger, a new id is added.
+    """Merge trigger overrides by id, including explicit removal tombstones.
 
     deep_merge would replace the whole list, so a panel override could not change one trigger.
+    An override with ``remove: true`` removes the matching preset trigger.
     """
     order: list[str] = []
     by_id: dict[str, dict] = {}
