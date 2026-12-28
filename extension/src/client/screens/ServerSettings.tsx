@@ -543,6 +543,32 @@ function effectiveChatOutput(chatIn: ChatInOptions, config: AdapterConfig | null
     return output;
 }
 
+/** Materialize the editor's effective outputs into the canonical event map before saving/exporting. */
+function canonicalEventStyles(
+    adapter: Adapter,
+    overrides: Record<string, EventStyle>,
+    chatIn: ChatInOptions,
+    config: AdapterConfig | null,
+    senders: Record<string, EventSender>,
+    colors: Record<EventKey, string>,
+): Record<string, EventStyle> {
+    const result = { ...overrides };
+    for (const event of adapter.events ?? []) {
+        const style = effectiveStyle(event, overrides);
+        if (style.output) continue;
+        const senderKey = event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id;
+        const output = event.id === 'chat'
+            ? effectiveChatOutput(chatIn, config, style, config?.avatar_url ?? adapter.defaults.avatar_url)
+            : effectiveOutput(event, style, senders[event.id] ?? senders[senderKey]);
+        const colorKey = BUILTIN_COLOR[event.id];
+        if (event.id !== 'chat' && output.format === 'embed' && colorKey) {
+            output.embed = { ...(output.embed ?? {}), color: colors[colorKey] };
+        }
+        result[event.id] = { ...style, output };
+    }
+    return result;
+}
+
 function withEventStyles(config: AdapterConfig | null, styles: Record<string, EventStyle>, chatPattern: string): AdapterConfig | null {
     const pattern = chatPattern.trim();
     if (Object.keys(styles).length === 0 && !pattern) return config;
@@ -668,7 +694,8 @@ function suggestPattern(form: Advanced, line: string, kind: PatternKey, player: 
 
 type ExportedSetup = {
     format: 'pterorelay-game'; version: 1; game: string; overrides: AdapterConfig | null;
-    event_colors: Partial<Record<EventKey, string>> | null;
+    /** Legacy fields remain optional so older setup files can still be imported. */
+    event_colors?: Partial<Record<EventKey, string>> | null;
     event_channels?: Record<string, string> | null;
     event_senders?: Record<string, EventSender> | null;
     chat_in_options?: Partial<ChatInOptions> | null;
@@ -771,11 +798,12 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     };
     const exportSetup = async () => {
         if (!adapter) return;
-        const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
+        const outputStyles = canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors);
         const setup: ExportedSetup = {
             format: 'pterorelay-game', version: 1, game: adapter.id,
-            overrides: withEventStyles(overridesFrom(adapter.defaults, form), eventStyles, chatPattern),
-            event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, event_senders: eventSendersPayload, chat_in_options: chatIn, disabled_features: disabled,
+            overrides: withEventStyles(overridesFrom(adapter.defaults, form), outputStyles, chatPattern),
+            event_channels: eventChannelsToSave,
+            disabled_features: disabled,
         };
         const json = serializeSetup(setup);
         const link = document.createElement('a');
@@ -822,17 +850,18 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         try { JSON.parse(form.custom_triggers || '[]'); } catch { toast.error('Custom triggers must be valid JSON.'); return; }
         setSaving(true);
         try {
-            const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
+            const outputStyles = adapter
+                ? canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors)
+                : eventStyles;
             await http.put(`${base}/${binding.id}/integration`, {
                 game_adapter: adapterId || null,
                 chat_enabled: chatEnabled && Boolean(adapterId),
-                event_colors: Object.keys(changedColors).length ? changedColors : null,
+                // Channel routing and feature switches are independent of event formatting.
                 event_channels: eventChannelsToSave,
-                event_senders: eventSendersPayload,
-                chat_in_options: chatIn,
                 disabled_features: disabled,
-                // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
-                adapter_config: adapter ? withEventStyles(overridesFrom(adapter.defaults, form), eventStyles, chatPattern) : adapterId === binding.game_adapter ? binding.adapter_config : null,
+                // Formatting and sender identity are stored only in canonical event.output.
+                // Without the agent catalogue, keep the existing adapter overrides untouched.
+                adapter_config: adapter ? withEventStyles(overridesFrom(adapter.defaults, form), outputStyles, chatPattern) : adapterId === binding.game_adapter ? binding.adapter_config : null,
             });
             toast.success('Game integration saved.');
             await onSaved();
