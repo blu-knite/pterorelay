@@ -124,7 +124,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     $data = $request->validate([
         'game_adapter' => ['present', 'nullable', 'string', 'regex:/^[a-z0-9][a-z0-9-]{0,39}$/'],
         'chat_enabled' => ['required', 'boolean'],
-        'event_colors' => ['present', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
+        'event_colors' => ['sometimes', 'nullable', 'array:join,leave,death,advancement,broadcast,server'],
         'event_colors.*' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
         'disabled_features' => ['present', 'nullable', 'array', 'max:20'],
         'disabled_features.*' => ['string', 'distinct', 'regex:/^[a-z][a-z0-9_]{0,31}$/'],
@@ -382,17 +382,28 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         abort_if(@preg_match("\x01{$regex}\x01u", '') === false, 422, "Invalid pattern: {$regex}");
     }
 
-    DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->update([
+    $updates = [
         'game_adapter' => $data['game_adapter'],
         'chat_enabled' => $data['chat_enabled'],
-        'event_colors' => $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR),
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'event_channels' => $eventChannels === [] ? null : json_encode($eventChannels, JSON_THROW_ON_ERROR),
-        'event_senders' => $eventSenders === [] ? null : json_encode($eventSenders, JSON_THROW_ON_ERROR),
-        'chat_in_options' => $chatInOptions,
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
-    ]);
+    ];
+
+    // Legacy output columns are optional during the canonical-output migration. If an older
+    // panel still sends them, keep accepting them; otherwise leave existing fallback data intact.
+    if (array_key_exists('event_colors', $data)) {
+        $updates['event_colors'] = $data['event_colors'] === null ? null : json_encode($data['event_colors'], JSON_THROW_ON_ERROR);
+    }
+    if (array_key_exists('event_senders', $data)) {
+        $updates['event_senders'] = $eventSenders === [] ? null : json_encode($eventSenders, JSON_THROW_ON_ERROR);
+    }
+    if (array_key_exists('chat_in_options', $data)) {
+        $updates['chat_in_options'] = $chatInOptions;
+    }
+
+    DB::table('ext_pterorelay_server_guild')->where('id', $bindingId)->update($updates);
 
     return response()->noContent();
 });
