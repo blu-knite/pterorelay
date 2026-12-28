@@ -12,6 +12,7 @@ from i18n import translate
 from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
 from adapters.engine import _embed_style
+from adapters.event_model import normalize_event_output
 from chat_relay import ChatRelay, discord_message_text, event_color, parse_hex, webhook_username
 
 from utils import channels as m_channels
@@ -295,7 +296,8 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     player = discord.utils.escape_markdown(event.player or "?")
     server_name = m_access.configured_servers().get(server_id, server_id)
     if isinstance(event.custom_output, dict):
-        if await _deliver_canonical_output(channel, event.custom_output, event, server_name, binding):
+        output = normalize_event_output(key, {"output": event.custom_output}, binding)
+        if await _deliver_canonical_output(channel, output, event, server_name, binding):
             return
     if event.custom_format is not None and event.kind != "chat":
         text = (event.message or "").replace("{server}", server_name)
