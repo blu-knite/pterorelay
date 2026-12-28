@@ -133,6 +133,49 @@ class EventTests(unittest.TestCase):
         self.assertEqual(names, ["Map", "Server IP", "Reporter"])
 
 
+    def test_canonical_output_survives_preset_conversion_and_engine_parse(self):
+        output = {
+            "format": "embed",
+            "message": {"content": "{player} was kicked"},
+            "embed": {
+                "color": "#FF0000",
+                "author": {"name": "Moderation"},
+                "title": "Player kicked",
+                "description": "{player} was kicked",
+                "fields": [{"name": "Reason", "value": "{reason}", "inline": False}],
+                "thumbnail": "https://example.com/thumb.png",
+                "image": "https://example.com/banner.png",
+                "footer": {"text": "TargetCS", "icon_url": "https://example.com/footer.png"},
+                "timestamp": True,
+            },
+            "sender": {"mode": "webhook", "name": "TargetCS", "avatar_url": "https://example.com/avatar.png"},
+        }
+        data = base_v2({"kick": {
+            "pattern": r"^KICK (?P<player>\w+) (?P<reason>.+)$",
+            "output": output,
+        }})
+        legacy = to_legacy(data)
+        trigger = legacy["in"]["custom_triggers"][0]
+        self.assertEqual(trigger["output"], output)
+        event = parse_line(dialect_for(legacy), "KICK Alice griefing")
+        self.assertEqual(event.custom_output, output)
+        self.assertEqual(event.custom_captures, {"player": "Alice", "reason": "griefing"})
+
+    def test_legacy_v2_event_gets_canonical_output_during_conversion(self):
+        legacy = to_legacy(base_v2({"join": {
+            "pattern": "^JOIN (?P<player>\w+)$",
+            "embed": True,
+            "message": "{player} joined",
+            "embed_style": {"color": "#57F287", "title": "Joined"},
+            "webhook": {"name": "TargetCS"},
+        }}))
+        output = legacy["in"]["custom_triggers"][0]["output"]
+        self.assertEqual(output["format"], "embed")
+        self.assertEqual(output["message"]["content"], "{player} joined")
+        self.assertEqual(output["embed"]["title"], "Joined")
+        self.assertEqual(output["embed"]["color"], "#57F287")
+        self.assertEqual(output["sender"]["name"], "TargetCS")
+
     def test_unified_output_normalizes_legacy_preset_embed_and_webhook(self):
         output = normalize_event_output("kick", {
             "format": "embed",
