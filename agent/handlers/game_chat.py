@@ -173,6 +173,18 @@ def _render(template: object, values: dict) -> str | None:
     return _TEMPLATE_FIELD.sub(lambda found: str(values.get(found.group(1), "")), template).strip() or None
 
 
+def _render_url(template: object, values: dict) -> str | None:
+    """Render URL templates while percent-encoding every substituted value."""
+    if not isinstance(template, str) or not template:
+        return None
+
+    def replace(found):
+        value = values.get(found.group(1))
+        return urllib.parse.quote(str(value), safe="") if value not in (None, "") else ""
+
+    return re.sub(r"\\{(\\w+)\\}", replace, template).strip() or None
+
+
 def _fill(template: object, values: dict) -> str | None:
     """Fill every {name} in a field template; None when any name has no value (the field is skipped)."""
     if not isinstance(template, str) or not template:
@@ -215,11 +227,11 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
         "rank": event.rank or captures.get("rank") or "",
         "line": event.raw or "",
     }
-    url_values = {**values, "player": urllib.parse.quote(str(values["player"]), safe="")}
+    url_values = values
     sender = output.get("sender") if isinstance(output.get("sender"), dict) else {}
     webhook = sender.get("mode") == "webhook"
     username = (_render(sender.get("name"), values) or None) if webhook else None
-    avatar = _render(sender.get("avatar_url"), url_values) if webhook else None
+    avatar = _render_url(sender.get("avatar_url"), url_values) if webhook else None
 
     if output_format == "plain":
         message = output.get("message") if isinstance(output.get("message"), dict) else {}
@@ -231,7 +243,7 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
     description = _fill(config.get("description"), values)
     embed = discord.Embed(
         title=_fill(config.get("title"), values),
-        url=_render(config.get("url"), url_values),
+        url=_render_url(config.get("url"), url_values),
         description=description[:4096] if description else None,
         color=color,
     )
@@ -249,16 +261,16 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
         name, value = _fill(field.get("name"), values), _fill(field.get("value"), values)
         if name and value:
             embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
-    thumbnail = _render(config.get("thumbnail"), url_values)
+    thumbnail = _render_url(config.get("thumbnail"), url_values)
     if thumbnail:
         embed.set_thumbnail(url=thumbnail)
-    image = _render(config.get("image"), url_values)
+    image = _render_url(config.get("image"), url_values)
     if image:
         embed.set_image(url=image)
     footer = config.get("footer") if isinstance(config.get("footer"), dict) else {}
     footer_text = _fill(footer.get("text"), values)
     if footer_text:
-        embed.set_footer(text=footer_text[:2048], icon_url=_render(footer.get("icon_url"), url_values))
+        embed.set_footer(text=footer_text[:2048], icon_url=_render_url(footer.get("icon_url"), url_values))
     if config.get("timestamp") is True:
         embed.timestamp = datetime.now(timezone.utc)
     return None, embed, username, avatar, webhook
