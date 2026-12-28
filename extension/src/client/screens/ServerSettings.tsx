@@ -72,7 +72,7 @@ const MODULES: ModuleDef[] = [
     { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
         channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
     { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.",
-        colors: [], channels: [], note: 'Uses the chat channel set under Discord → game.', chatIn: true },
+        channels: [], note: 'Uses the chat channel set under Discord → game.', chatIn: true },
     { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.',
         channels: [{ key: 'join', label: 'Join channel' }, { key: 'leave', label: 'Leave channel' }] },
     { feature: 'death', title: 'Deaths', description: 'Post when a player dies.',
@@ -84,7 +84,7 @@ const MODULES: ModuleDef[] = [
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
         channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, outTemplate, onOutTemplate }: {
+function ModuleCard({ module, enabled, disabled, onToggle, channels, channelValues, onChannel, outTemplate, onOutTemplate }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
