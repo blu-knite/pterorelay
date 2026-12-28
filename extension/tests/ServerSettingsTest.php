@@ -162,7 +162,7 @@ test('canonical event output rejects non-https embed image URLs', function (): v
             'format' => 'embed',
             'embed' => ['image' => 'http://example.com/banner.png'],
             'sender' => ['mode' => 'bot'],
-        ]]],
+        ]]]],
     ]))->assertUnprocessable();
 });
 
