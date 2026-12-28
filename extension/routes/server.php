@@ -223,7 +223,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'adapter_config.in.custom_triggers.*.id' => ['required', 'string', 'distinct', 'max:64'],
         'adapter_config.in.custom_triggers.*.name' => ['sometimes', 'nullable', 'string', 'max:80'],
         'adapter_config.in.custom_triggers.*.enabled' => ['sometimes', 'boolean'],
-        'adapter_config.in.custom_triggers.*.pattern' => ['required_unless:adapter_config.in.custom_triggers.*.remove,true', 'string', 'max:500'],
+        'adapter_config.in.custom_triggers.*.pattern' => ['sometimes', 'string', 'max:500'],
         'adapter_config.in.custom_triggers.*.message' => ['sometimes', 'nullable', 'string', 'max:1800'],
         'adapter_config.in.custom_triggers.*.format' => ['sometimes', 'in:plain,embed,webhook'],
         'adapter_config.in.custom_triggers.*.destination' => ['sometimes', 'in:chat,notification'],
@@ -277,6 +277,14 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'adapter_config.in.custom_triggers.*.output.sender.avatar_url' => ['sometimes', 'nullable', 'string', 'max:500', 'regex:/^https:\/\//'],
         'adapter_config.avatar_url' => ['sometimes', 'nullable', 'string', 'max:500', 'regex:/^https:\/\//'],
     ]);
+
+    foreach ($data['adapter_config']['in']['custom_triggers'] ?? [] as $trigger) {
+        abort_if(
+            ($trigger['remove'] ?? false) !== true && trim((string) ($trigger['pattern'] ?? '')) === '',
+            422,
+            'Each custom trigger needs a console pattern.',
+        );
+    }
 
     $catalog = collect((array) ($decode($binding->adapters) ?? []));
     abort_if(
