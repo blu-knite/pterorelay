@@ -353,6 +353,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     locale = guild.get("locale", m_state.DEFAULT_LOCALE)
     player = discord.utils.escape_markdown(event.player or "?")
     server_name = m_access.configured_servers().get(server_id, server_id)
+    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
     if isinstance(getattr(event, "custom_output", None), dict):
         output = normalize_event_output(key, {"output": event.custom_output}, binding)
         if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, key):
@@ -455,7 +456,6 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         text = translate(f"chat.{event.kind}", locale, {"player": player})
     # Preserve the original event embed path when no output customization exists.
     # Explicit canonical output, sender, or color settings opt into the shared renderer.
-    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
     adapter_events = (binding.get("adapter_config") or {}).get("events", {})
     configured_event = adapter_events.get(sender_key, {}) if isinstance(adapter_events, dict) else {}
     configured_output = configured_event.get("output") if isinstance(configured_event, dict) else None
@@ -482,7 +482,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     else:
         message_config = output.setdefault("message", {})
         message_config.setdefault("content", text)
-    await _deliver_canonical_output(channel, output, event, server_name, binding)
+    await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, sender_key)
 
 
 # Canonical output validation failures, keyed by server and event for panel diagnostics.
