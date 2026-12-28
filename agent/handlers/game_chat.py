@@ -400,20 +400,24 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         text = translate("chat.death" if message else "chat.death_plain", locale, {"player": player, "message": message})
     else:
         text = translate(f"chat.{event.kind}", locale, {"player": player})
+    # Built-in events use the same canonical renderer as preset-defined events.
+    # Keep the localized legacy text as the fallback description so existing presets
+    # retain their current wording while panel output overrides can replace any field.
     color = event_color(event.kind, binding.get("event_colors"))
     sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
-    sender = event_sender(binding, sender_key)
-    if sender is None:
-        await CHAT_RELAY.post_event(channel, text, color)
-        return
-    server_name = m_access.configured_servers().get(server_id, server_id)
-    values = {"player": event.player or "", "server": server_name, "message": event.message or ""}
-    url_values = {**values, "player": urllib.parse.quote(values["player"], safe="")}
-    username = (_render(sender.get("name"), values) or server_name)[:80]
-    await CHAT_RELAY.post_embed(
-        channel, discord.Embed(description=text[:4000], color=color),
-        username=username, avatar_url=_render(sender.get("icon"), url_values),
-    )
+    default_output = {
+        "format": "embed",
+        "message": {"content": text},
+        "embed": {"color": f"#{color:06X}", "description": text},
+    }
+    output = normalize_event_output(sender_key, default_output, binding)
+    if output.get("format") == "embed":
+        embed_config = output.setdefault("embed", {})
+        embed_config.setdefault("description", text)
+    else:
+        message_config = output.setdefault("message", {})
+        message_config.setdefault("content", text)
+    await _deliver_canonical_output(channel, output, event, server_name, binding)
 
 
 # Latest Discord → game failure per server, reported to the panel until a message gets through.
