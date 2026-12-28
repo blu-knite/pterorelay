@@ -33,6 +33,9 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.post_plain = self.stack.enter_context(patch.object(
             game_chat.CHAT_RELAY, "post_plain", new_callable=AsyncMock
         ))
+        self.post_event = self.stack.enter_context(patch.object(
+            game_chat.CHAT_RELAY, "post_event", new_callable=AsyncMock
+        ))
 
     async def test_custom_trigger_uses_canonical_bot_embed_and_message_content(self):
         event = GameEvent(
@@ -298,9 +301,9 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
         await game_chat.deliver_game_event("srv", binding, event)
 
+        self.post_event.assert_awaited_once()
         self.post_embed.assert_not_awaited()
         self.post_bot.assert_not_awaited()
-        self.channel.send.assert_not_called()
 
 
 if __name__ == "__main__":
