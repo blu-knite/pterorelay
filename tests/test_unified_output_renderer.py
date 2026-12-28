@@ -178,5 +178,78 @@ class CanonicalOutputRendererTests(unittest.TestCase):
         )
 
 
+    def test_canonical_chat_output_overrides_legacy_chat_settings(self):
+        from adapters.event_model import normalize_event_output
+
+        binding = {
+            "chat_in_options": {
+                "format": "embed",
+                "sender": "webhook",
+                "template": "LEGACY {message}",
+                "name": "Legacy name",
+                "icon": "https://example.com/legacy.png",
+                "title": "Legacy title",
+                "color": "#FF0000",
+            },
+            "adapter_config": {
+                "events": {
+                    "chat": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "CANONICAL {player}: {message}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        output = normalize_event_output("chat", {}, binding)
+        content, embed, username, avatar, webhook = _render_canonical_output(
+            output, self.event, "TargetCS", binding
+        )
+
+        self.assertEqual(content, "CANONICAL Alice Smith: ")
+        self.assertIsNone(embed)
+        self.assertIsNone(username)
+        self.assertIsNone(avatar)
+        self.assertFalse(webhook)
+
+    def test_canonical_output_precedence_is_consistent_for_builtin_events(self):
+        from adapters.event_model import normalize_event_output
+
+        event_ids = ("join", "leave", "death", "advancement", "broadcast", "server_ready", "server_stop")
+        for event_id in event_ids:
+            with self.subTest(event=event_id):
+                binding = {
+                    "event_colors": {event_id: "#FF0000"},
+                    "event_senders": {event_id: {"mode": "webhook", "name": "Legacy sender"}},
+                    "adapter_config": {
+                        "events": {
+                            event_id: {
+                                "embed_style": {"title": "Legacy title"},
+                                "output": {
+                                    "format": "embed",
+                                    "embed": {"title": f"Canonical {event_id}", "description": "{player}"},
+                                    "sender": {"mode": "bot"},
+                                },
+                            }
+                        }
+                    },
+                }
+                output = normalize_event_output(event_id, {
+                    "format": "plain",
+                    "message": "Legacy preset message",
+                    "output": {
+                        "format": "plain",
+                        "message": {"content": "Preset canonical message"},
+                        "sender": {"mode": "webhook", "name": "Preset sender"},
+                    },
+                }, binding)
+
+                self.assertEqual(output["format"], "embed")
+                self.assertEqual(output["embed"]["title"], f"Canonical {event_id}")
+                self.assertEqual(output["sender"], {"mode": "bot"})
+
+
 if __name__ == "__main__":
     unittest.main()
