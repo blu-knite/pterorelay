@@ -78,13 +78,13 @@ const MODULES: ModuleDef[] = [
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
         colors: ['server'], senders: true, channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn, outTemplate, onOutTemplate }: {
+function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatOutput, onChatOutput, outTemplate, onOutTemplate }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
     colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     senders: Record<string, EventSender>; onSender: (key: string, patch: Partial<EventSender>) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
+    chatOutput: EventOutput; onChatOutput: (value: EventOutput) => void;
     outTemplate?: string; onOutTemplate?: (value: string) => void;
 }) {
     const hasOptions = module.colors.length > 0 || module.channels.length > 0 || Boolean(module.chatIn);
@@ -144,7 +144,7 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                             </div>
                         );
                     })}
-                    {module.chatIn && <ChatInOptionsBlock chatIn={chatIn} onChatIn={onChatIn} disabled={disabled} />}
+                    {module.chatIn && <EventOutputEditor value={chatOutput} onChange={onChatOutput} disabled={disabled} />}
                     {module.colors.map((key) => (
                         <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
                             <input type="color" disabled={disabled} value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
@@ -593,6 +593,30 @@ function effectiveStyle(event: AdapterEvent, overrides: Record<string, EventStyl
     return overrides[event.id] ?? event.embed_style ?? {};
 }
 
+/** Convert the pre-canonical Game → Discord settings into the shared event output contract. */
+function effectiveChatOutput(chatIn: ChatInOptions, config: AdapterConfig | null, style: EventStyle): EventOutput {
+    if (style.output) return style.output;
+    const template = chatIn.template || '{message}';
+    const sender: NonNullable<EventOutput['sender']> = chatIn.sender === 'bot'
+        ? { mode: 'bot' }
+        : chatIn.sender === 'named'
+            ? { mode: 'webhook', ...(chatIn.name ? { name: chatIn.name } : {}), ...(chatIn.icon ? { avatar_url: chatIn.icon } : {}) }
+            : { mode: 'webhook', name: '{player}', ...(config?.avatar_url ? { avatar_url: config.avatar_url } : {}) };
+    const output: EventOutput = { format: chatIn.format, message: { content: template }, sender };
+    if (chatIn.format === 'embed') {
+        output.embed = {
+            color: chatIn.color || '#5865F2',
+            title: chatIn.title || undefined,
+            description: template,
+            ...(chatIn.author_name || chatIn.author_icon ? { author: { name: chatIn.author_name, icon_url: chatIn.author_icon } } : {}),
+            ...(chatIn.fields?.length ? { fields: chatIn.fields } : {}),
+            ...(chatIn.thumbnail ? { thumbnail: chatIn.thumbnail } : {}),
+            ...(chatIn.footer || chatIn.footer_icon ? { footer: { text: chatIn.footer, icon_url: chatIn.footer_icon } } : {}),
+        };
+    }
+    return output;
+}
+
 function withEventStyles(config: AdapterConfig | null, styles: Record<string, EventStyle>, chatPattern: string): AdapterConfig | null {
     const pattern = chatPattern.trim();
     if (Object.keys(styles).length === 0 && !pattern) return config;
@@ -809,7 +833,8 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         if (!adapter) return;
         const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
         const setup: ExportedSetup = {
-            format: 'pterorelay-game', version: 1, game: adapter.id, overrides: overridesFrom(adapter.defaults, form),
+            format: 'pterorelay-game', version: 1, game: adapter.id,
+            overrides: withEventStyles(overridesFrom(adapter.defaults, form), eventStyles, chatPattern),
             event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, event_senders: eventSendersPayload, chat_in_options: chatIn, disabled_features: disabled,
         };
         const json = JSON.stringify(setup, null, 2);
@@ -828,6 +853,8 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         if (!next) throw new Error(`The agent does not provide the game “${setup.game}”.`);
         setAdapterId(next.id);
         setForm(advancedFrom(next.defaults, setup.overrides ?? null));
+        setEventStyles(setup.overrides?.events ?? {});
+        setChatPattern(setup.overrides?.chat_pattern ?? '');
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
         setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
         setEventSenders(setup.event_senders && typeof setup.event_senders === 'object' ? setup.event_senders : {});
@@ -930,7 +957,9 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         senders={eventSenders}
                         onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
-                        chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))} outTemplate={form.template} onOutTemplate={(value) => setForm((current) => ({ ...current, template: value }))} />
+                        chatOutput={effectiveChatOutput(chatIn, binding.adapter_config, eventStyles.chat ?? {})}
+                        onChatOutput={(output) => setEventStyles((current) => ({ ...current, chat: { ...(current.chat ?? {}), output } }))}
+                        outTemplate={form.template} onOutTemplate={(value) => setForm((current) => ({ ...current, template: value }))} />
                 ))}
                 {(adapter.events ?? []).map((event) => (
                     <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
