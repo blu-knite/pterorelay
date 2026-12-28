@@ -218,14 +218,15 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
     if output_format not in ("plain", "embed"):
         return None, None, None, None, False
 
-    captures = event.custom_captures if isinstance(event.custom_captures, dict) else {}
+    raw_captures = getattr(event, "custom_captures", None)
+    captures = raw_captures if isinstance(raw_captures, dict) else {}
     values = {
         **captures,
-        "player": event.player or captures.get("player") or "",
+        "player": getattr(event, "player", None) or captures.get("player") or "",
         "server": server_name,
-        "message": captures.get("message") or event.message or "",
-        "rank": event.rank or captures.get("rank") or "",
-        "line": event.raw or "",
+        "message": captures.get("message") or getattr(event, "message", None) or "",
+        "rank": getattr(event, "rank", None) or captures.get("rank") or "",
+        "line": getattr(event, "raw", None) or "",
     }
     url_values = values
     sender = output.get("sender") if isinstance(output.get("sender"), dict) else {}
