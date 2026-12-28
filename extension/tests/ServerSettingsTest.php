@@ -144,14 +144,18 @@ test('omitting legacy output fields preserves them as fallbacks during canonical
             'sender' => ['mode' => 'bot'],
         ]]]],
     ]);
-    unset($payload['event_colors']);
+    unset($payload['event_colors'], $payload['event_senders'], $payload['chat_in_options']);
 
     $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), $payload)->assertNoContent();
 
     $stored = DB::table('ext_pterorelay_server_guild')->where('id', $binding)->first();
+    $storedChat = json_decode($stored->chat_in_options, true);
+    ksort($storedChat);
+    ksort($legacyChat);
+
     expect(json_decode($stored->event_colors, true))->toBe($legacyColors)
         ->and(json_decode($stored->event_senders, true))->toBe($legacySenders)
-        ->and(json_decode($stored->chat_in_options, true))->toBe($legacyChat)
+        ->and($storedChat)->toBe($legacyChat)
         ->and(json_decode($stored->adapter_config, true)['events']['join']['output']['sender']['mode'])->toBe('bot');
 });
 
