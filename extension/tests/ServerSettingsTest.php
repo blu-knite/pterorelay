@@ -123,6 +123,38 @@ function integration(array $overrides = []): array
     ];
 }
 
+test('omitting legacy output fields preserves them as fallbacks during canonical saves', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $legacyColors = ['join' => '#123456'];
+    $legacySenders = ['join' => ['mode' => 'webhook', 'name' => 'Legacy sender']];
+    $legacyChat = ['format' => 'embed', 'template' => '{player}: {message}', 'sender' => 'named'];
+    DB::table('ext_pterorelay_server_guild')->where('id', $binding)->update([
+        'event_colors' => json_encode($legacyColors),
+        'event_senders' => json_encode($legacySenders),
+        'chat_in_options' => json_encode($legacyChat),
+    ]);
+
+    $payload = integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => [
+            'format' => 'plain',
+            'message' => ['content' => 'Canonical {player}'],
+            'sender' => ['mode' => 'bot'],
+        ]]]],
+    ]);
+    unset($payload['event_colors']);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), $payload)->assertNoContent();
+
+    $stored = DB::table('ext_pterorelay_server_guild')->where('id', $binding)->first();
+    expect(json_decode($stored->event_colors, true))->toBe($legacyColors)
+        ->and(json_decode($stored->event_senders, true))->toBe($legacySenders)
+        ->and(json_decode($stored->chat_in_options, true))->toBe($legacyChat)
+        ->and(json_decode($stored->adapter_config, true)['events']['join']['output']['sender']['mode'])->toBe('bot');
+});
+
 test('canonical event output is accepted and persisted without flattening embed or sender settings', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
