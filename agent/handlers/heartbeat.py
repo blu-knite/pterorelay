@@ -97,6 +97,8 @@ def collect_diagnostics() -> dict:
         add("console", server_id, f"Reading the console failed: {problem}")
     for server_id, problem in m_chat.CHAT_OUT_PROBLEMS.items():
         add("chat_out", server_id, problem)
+    for (server_id, _event_id), problem in m_chat.EVENT_OUTPUT_PROBLEMS.items():
+        add("event_output", server_id, problem)
     for server_id, bindings in m_state.AGENT_BINDINGS.items():
         for binding in bindings:
             if not binding.get("chat_enabled"):
