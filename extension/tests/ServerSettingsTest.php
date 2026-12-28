@@ -128,7 +128,7 @@ test('canonical event output is accepted and persisted without flattening embed 
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
     $output = [
         'format' => 'embed',
-        'message' => ['content' => ''],
+        'message' => ['content' => 'Accompanying text'],
         'embed' => [
             'color' => '#5865F2',
             'author' => ['name' => 'TargetCS', 'url' => 'https://example.com/{player}', 'icon_url' => 'https://example.com/icon.png'],
