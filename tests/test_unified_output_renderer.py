@@ -68,6 +68,22 @@ class CanonicalOutputRendererTests(unittest.TestCase):
         self.assertTrue(webhook)
         self.assertIsNotNone(embed.timestamp)
 
+    def test_embed_preserves_optional_message_content(self):
+        output = {
+            "format": "embed",
+            "message": {"content": "Additional context for {player}"},
+            "embed": {"title": "Notice"},
+            "sender": {"mode": "bot"},
+        }
+        content, embed, username, avatar, webhook = _render_canonical_output(
+            output, self.event, "TargetCS", {}
+        )
+        self.assertEqual(content, "Additional context for Alice Smith")
+        self.assertIsInstance(embed, discord.Embed)
+        self.assertIsNone(username)
+        self.assertIsNone(avatar)
+        self.assertFalse(webhook)
+
     def test_bot_sender_does_not_inherit_webhook_identity(self):
         output = {
             "format": "embed",
