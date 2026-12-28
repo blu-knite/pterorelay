@@ -149,7 +149,23 @@ test('canonical event output is accepted and persisted without flattening embed 
     ]))->assertNoContent();
 
     $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
-    expect($stored['events']['join']['output'])->toBe($output);
+    $storedOutput = $stored['events']['join']['output'];
+    $sortObjectKeys = function (array &$value) use (&$sortObjectKeys): void {
+        foreach ($value as &$item) {
+            if (is_array($item)) {
+                $sortObjectKeys($item);
+            }
+        }
+        unset($item);
+
+        if (!array_is_list($value)) {
+            ksort($value);
+        }
+    };
+    $sortObjectKeys($storedOutput);
+    $sortObjectKeys($output);
+
+    expect($storedOutput)->toBe($output);
 });
 
 test('canonical event output rejects non-https embed image URLs', function (): void {
