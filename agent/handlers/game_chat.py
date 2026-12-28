@@ -254,7 +254,7 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
         embed.set_author(
             name=author_name[:256],
             url=_render_url(author.get("url"), url_values),
-            icon_url=_render(author.get("icon_url"), url_values),
+            icon_url=_render_url(author.get("icon_url"), url_values),
         )
     for field in config.get("fields") or []:
         if not isinstance(field, dict):
