@@ -279,11 +279,54 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
     return content, embed, username, avatar, webhook
 
 
-async def _deliver_canonical_output(channel: discord.TextChannel, output: dict, event, server_name: str, binding: dict) -> bool:
-    """Deliver one canonical output. Return False when its format is invalid."""
+def _canonical_output_error(content: str | None, embed: discord.Embed | None, username: str | None) -> str | None:
+    """Return a useful validation error before Discord rejects an oversized payload."""
+    if content is not None and len(content) > 2000:
+        return f"message content is {len(content)} characters (maximum 2000)"
+    if username is not None and len(username) > 80:
+        return f"webhook username is {len(username)} characters (maximum 80)"
+    if embed is None:
+        return None
+
+    checks = (
+        ("title", embed.title, 256),
+        ("description", embed.description, 4096),
+        ("author name", embed.author.name if embed.author else None, 256),
+        ("footer text", embed.footer.text if embed.footer else None, 2048),
+    )
+    for label, value, limit in checks:
+        if value is not None and len(value) > limit:
+            return f"embed {label} is {len(value)} characters (maximum {limit})"
+    if len(embed.fields) > 25:
+        return f"embed has {len(embed.fields)} fields (maximum 25)"
+    for index, field in enumerate(embed.fields, 1):
+        if len(field.name) > 256:
+            return f"embed field {index} name is {len(field.name)} characters (maximum 256)"
+        if len(field.value) > 1024:
+            return f"embed field {index} value is {len(field.value)} characters (maximum 1024)"
+
+    total = sum(len(value or "") for _, value, _ in checks)
+    total += sum(len(field.name) + len(field.value) for field in embed.fields)
+    if total > 6000:
+        return f"embed contains {total} text characters (maximum 6000)"
+    return None
+
+
+async def _deliver_canonical_output(
+    channel: discord.TextChannel, output: dict, event, server_name: str, binding: dict,
+    server_id: str, event_id: str,
+) -> bool:
+    """Validate and deliver one canonical output; invalid payloads become panel diagnostics."""
     content, embed, username, avatar, webhook = _render_canonical_output(output, event, server_name, binding)
     if output.get("format") not in ("plain", "embed"):
         return False
+    problem = _canonical_output_error(content, embed, username)
+    problem_key = (server_id, event_id)
+    if problem:
+        EVENT_OUTPUT_PROBLEMS[problem_key] = f"Event {event_id}: {problem}"
+        logger.warning("Canonical output for event %s on %s rejected: %s", event_id, server_id, problem)
+        return True
+    EVENT_OUTPUT_PROBLEMS.pop(problem_key, None)
     if embed is not None:
         if webhook:
             await CHAT_RELAY.post_embed(channel, embed, text=content, username=username, avatar_url=avatar)
@@ -312,14 +355,14 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     server_name = m_access.configured_servers().get(server_id, server_id)
     if isinstance(getattr(event, "custom_output", None), dict):
         output = normalize_event_output(key, {"output": event.custom_output}, binding)
-        if await _deliver_canonical_output(channel, output, event, server_name, binding):
+        if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, key):
             return
     # A panel-authored canonical chat output also applies to native adapter chat events.
     panel_events = (binding.get("adapter_config") or {}).get("events", {})
     panel_chat = panel_events.get("chat", {}) if isinstance(panel_events, dict) else {}
     if event.kind == "chat" and isinstance(panel_chat, dict) and isinstance(panel_chat.get("output"), dict):
         output = normalize_event_output("chat", {}, binding)
-        if await _deliver_canonical_output(channel, output, event, server_name, binding):
+        if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, sender_key):
             return
     if event.custom_format is not None and event.kind != "chat":
         text = (event.message or "").replace("{server}", server_name)
@@ -440,6 +483,10 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         message_config = output.setdefault("message", {})
         message_config.setdefault("content", text)
     await _deliver_canonical_output(channel, output, event, server_name, binding)
+
+
+# Canonical output validation failures, keyed by server and event for panel diagnostics.
+EVENT_OUTPUT_PROBLEMS: dict[tuple[str, str], str] = {}
 
 
 # Latest Discord → game failure per server, reported to the panel until a message gets through.
