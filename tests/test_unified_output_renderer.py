@@ -1,0 +1,111 @@
+import config_helpers  # noqa: F401
+import unittest
+from types import SimpleNamespace
+
+import discord
+
+from handlers.game_chat import _render_canonical_output, _render_url
+
+
+class CanonicalOutputRendererTests(unittest.TestCase):
+    def setUp(self):
+        self.event = SimpleNamespace(
+            kind="custom",
+            player="Alice Smith",
+            message="",
+            rank=None,
+            raw="KICK Alice Smith griefing",
+            custom_captures={"player": "Alice Smith", "reason": "bad behavior"},
+        )
+
+    def test_embed_renders_all_components_and_encodes_url_values(self):
+        output = {
+            "format": "embed",
+            "embed": {
+                "color": "#FF0000",
+                "url": "https://example.com/player/{player}?reason={reason}",
+                "author": {
+                    "name": "Moderation: {reason}",
+                    "url": "https://example.com/{reason}",
+                    "icon_url": "https://example.com/{player}.png",
+                },
+                "title": "Action for {player}",
+                "description": "{player} was removed",
+                "fields": [{"name": "Reason", "value": "{reason}", "inline": True}],
+                "thumbnail": "https://example.com/thumb/{reason}.png",
+                "image": "https://example.com/image/{player}.png",
+                "footer": {"text": "Server: {server}", "icon_url": "https://example.com/footer/{reason}.png"},
+                "timestamp": True,
+            },
+            "sender": {
+                "mode": "webhook",
+                "name": "{player}",
+                "avatar_url": "https://example.com/avatar/{reason}.png",
+            },
+        }
+
+        content, embed, username, avatar, webhook = _render_canonical_output(
+            output, self.event, "TargetCS #1", {}
+        )
+
+        self.assertIsNone(content)
+        self.assertIsInstance(embed, discord.Embed)
+        self.assertEqual(embed.title, "Action for Alice Smith")
+        self.assertEqual(embed.description, "Alice Smith was removed")
+        self.assertEqual(embed.url, "https://example.com/player/Alice%20Smith?reason=bad%20behavior")
+        self.assertEqual(embed.author.name, "Moderation: bad behavior")
+        self.assertEqual(embed.author.url, "https://example.com/bad%20behavior")
+        self.assertEqual(embed.author.icon_url, "https://example.com/Alice%20Smith.png")
+        self.assertEqual(embed.fields[0].name, "Reason")
+        self.assertEqual(embed.fields[0].value, "bad behavior")
+        self.assertTrue(embed.fields[0].inline)
+        self.assertEqual(embed.thumbnail.url, "https://example.com/thumb/bad%20behavior.png")
+        self.assertEqual(embed.image.url, "https://example.com/image/Alice%20Smith.png")
+        self.assertEqual(embed.footer.text, "Server: TargetCS #1")
+        self.assertEqual(embed.footer.icon_url, "https://example.com/footer/bad%20behavior.png")
+        self.assertEqual(username, "Alice Smith")
+        self.assertEqual(avatar, "https://example.com/avatar/bad%20behavior.png")
+        self.assertTrue(webhook)
+        self.assertIsNotNone(embed.timestamp)
+
+    def test_bot_sender_does_not_inherit_webhook_identity(self):
+        output = {
+            "format": "embed",
+            "embed": {"title": "Notice", "author": {"name": "TargetCS"}},
+            "sender": {"mode": "bot", "name": "stale", "avatar_url": "https://example.com/stale.png"},
+        }
+        _, embed, username, avatar, webhook = _render_canonical_output(
+            output, self.event, "TargetCS", {}
+        )
+        self.assertIsNotNone(embed)
+        self.assertIsNone(username)
+        self.assertIsNone(avatar)
+        self.assertFalse(webhook)
+        self.assertEqual(embed.author.name, "TargetCS")
+
+    def test_plain_message_uses_named_captures(self):
+        output = {
+            "format": "plain",
+            "message": {"content": "{player}: {reason}"},
+            "sender": {"mode": "webhook", "name": "Moderation"},
+        }
+        content, embed, username, avatar, webhook = _render_canonical_output(
+            output, self.event, "TargetCS", {}
+        )
+        self.assertEqual(content, "Alice Smith: bad behavior")
+        self.assertIsNone(embed)
+        self.assertEqual(username, "Moderation")
+        self.assertIsNone(avatar)
+        self.assertTrue(webhook)
+
+    def test_url_renderer_encodes_capture_values_without_encoding_static_url(self):
+        self.assertEqual(
+            _render_url("https://example.com/{player}?q={reason}", {
+                "player": "Alice & Bob", "reason": "bad / unsafe",
+            }),
+            "https://example.com/Alice%20%26%20Bob?q=bad%20%2F%20unsafe",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
