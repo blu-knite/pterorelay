@@ -492,14 +492,14 @@ function effectiveStyle(event: AdapterEvent, overrides: Record<string, EventStyl
 }
 
 /** Convert the pre-canonical Game → Discord settings into the shared event output contract. */
-function effectiveChatOutput(chatIn: ChatInOptions, config: AdapterConfig | null, style: EventStyle): EventOutput {
+function effectiveChatOutput(chatIn: ChatInOptions, config: AdapterConfig | null, style: EventStyle, avatarUrl?: string | null): EventOutput {
     if (style.output) return style.output;
     const template = chatIn.template || '{message}';
     const sender: NonNullable<EventOutput['sender']> = chatIn.sender === 'bot'
         ? { mode: 'bot' }
         : chatIn.sender === 'named'
             ? { mode: 'webhook', ...(chatIn.name ? { name: chatIn.name } : {}), ...(chatIn.icon ? { avatar_url: chatIn.icon } : {}) }
-            : { mode: 'webhook', name: '{player}', ...(config?.avatar_url ? { avatar_url: config.avatar_url } : {}) };
+            : { mode: 'webhook', name: '{player}', ...((avatarUrl ?? config?.avatar_url) ? { avatar_url: avatarUrl ?? config?.avatar_url ?? undefined } : {}) };
     const output: EventOutput = { format: chatIn.format, message: { content: template }, sender };
     if (chatIn.format === 'embed') {
         output.embed = {
@@ -864,7 +864,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         style={effectiveStyle(event, eventStyles)}
                         output={event.id === 'chat'
-                            ? effectiveChatOutput(chatIn, binding.adapter_config, effectiveStyle(event, eventStyles))
+                            ? effectiveChatOutput(chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url)
                             : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id])}
                         onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
                         overridden={event.id in eventStyles}
