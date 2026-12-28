@@ -80,7 +80,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             raw="moderation event",
         )
 
-        await game_chat.deliver_game_event("srv", {"guild_id": "guild"}, event)
+        await game_chat.deliver_game_event("srv", {"guild_id": "guild", "dialect": resolve("minecraft-java")}, event)
 
         self.post_plain.assert_awaited_once_with(
             self.channel,
@@ -136,6 +136,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         )
         binding = {
             "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
             "adapter_config": {
                 "events": {
                     "chat": {
