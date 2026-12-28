@@ -1,0 +1,74 @@
+# Unified event output contract
+
+Status: proposed contract for the unified event-output refactor.
+
+## Scope
+
+Every Discord-bound event uses the same `output` object, regardless of whether it originates
+from a built-in preset event, a custom console trigger, game chat, or a server notification.
+Event matching, enablement, routing, channel selection, and rate limiting remain event-level
+concerns and are not part of this object.
+
+The machine-readable contract is
+[`agent/adapters/event-output.schema.json`](../../agent/adapters/event-output.schema.json).
+
+## Canonical shape
+
+```json
+{
+  "output": {
+    "format": "embed",
+    "message": { "content": "Welcome {player}!" },
+    "embed": {
+      "color": "#5865F2",
+      "author": { "name": "TargetCS", "icon_url": "https://example.com/icon.png" },
+      "title": "Player joined",
+      "description": "Welcome {player}!",
+      "fields": [],
+      "thumbnail": "https://example.com/thumb.png",
+      "image": "https://example.com/banner.png",
+      "footer": { "text": "TargetCS Gaming" },
+      "timestamp": false
+    },
+    "sender": {
+      "mode": "webhook",
+      "name": "TargetCS",
+      "avatar_url": "https://example.com/avatar.png"
+    }
+  }
+}
+```
+
+## Semantics
+
+- `format` selects the Discord payload: `plain` or `embed`.
+- `message.content` is optional accompanying message content. For `plain`, it is the message
+  body. For `embed`, it is optional text sent alongside the embed.
+- `embed` is present only when `format` is `embed`. It supports color, author, title, URL,
+  description, up to 25 fields, thumbnail, image, footer and timestamp.
+- `sender.mode` selects the Discord sender transport/identity: `bot` or `webhook`.
+  `sender.name` and `sender.avatar_url` customize the webhook identity when webhook mode is
+  selected. They do not change the embed author; those are separate Discord concepts.
+- Event-specific channel routing and enabled state stay outside `output`.
+- Templates are expanded using the event's available placeholders before Discord delivery.
+- The agent must validate the final Discord payload against Discord limits and report a useful
+  event-specific error rather than silently dropping invalid properties.
+
+## Defaults and compatibility
+
+- Missing output on an existing event means use the current legacy behavior for that event.
+  Migration must not silently replace existing messages with a generic default.
+- Legacy v2 keys (`message`, `embed`, `embed_style`, and `webhook`) and panel settings
+  (`event_senders`, `chat_in_options`, and `adapter_config.events`) are read during the
+  compatibility period and normalized into this contract.
+- When both canonical and legacy values exist, canonical `output` wins per property; legacy
+  values fill only missing canonical properties.
+- Writes from the new panel editor use only the canonical shape. Legacy fields are retained or
+  regenerated only as needed for older agents during the rollout.
+- A migration must be idempotent. Re-reading and saving an already-normalized configuration
+  must not change its meaning.
+
+## Deliberate non-goals
+
+This contract does not define console regexes, event IDs, event enablement, destination channels,
+event colors stored outside embeds, retry policy, or the panel/agent synchronization protocol.

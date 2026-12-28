@@ -4,7 +4,7 @@ import unittest
 
 from adapters import validation
 from adapters.engine import dialect_for, parse_line
-from adapters.event_model import to_legacy
+from adapters.event_model import normalize_event_output, to_legacy
 from adapters.registry import PRESET_DIR, presets
 
 PRESETS = sorted(PRESET_DIR.glob("*.json"))
@@ -131,6 +131,68 @@ class EventTests(unittest.TestCase):
         data = json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))
         names = [field["name"] for field in data["events"]["calladmin"]["embed_style"]["fields"]]
         self.assertEqual(names, ["Map", "Server IP", "Reporter"])
+
+
+    def test_unified_output_normalizes_legacy_preset_embed_and_webhook(self):
+        output = normalize_event_output("kick", {
+            "format": "embed",
+            "message": "{player} was kicked",
+            "embed_style": {"title": "Kick", "color": "#FF0000", "footer": "TargetCS"},
+            "webhook": {"name": "{player}", "icon": "https://example.com/{player}.png"},
+        })
+        self.assertEqual(output["format"], "embed")
+        self.assertEqual(output["message"]["content"], "{player} was kicked")
+        self.assertEqual(output["embed"]["footer"], {"text": "TargetCS"})
+        self.assertEqual(output["sender"], {
+            "mode": "webhook", "name": "{player}", "avatar_url": "https://example.com/{player}.png"
+        })
+
+    def test_panel_sender_overrides_legacy_preset_sender(self):
+        output = normalize_event_output("join", {
+            "format": "embed", "webhook": {"name": "Preset"},
+            "embed_style": {"title": "Joined"},
+        }, {"event_senders": {"join": {"mode": "bot"}}})
+        self.assertEqual(output["sender"], {"mode": "bot"})
+        self.assertEqual(output["embed"]["title"], "Joined")
+
+    def test_chat_legacy_options_normalize_to_shared_output(self):
+        output = normalize_event_output("chat", binding={
+            "chat_in_options": {
+                "format": "embed", "sender": "named", "template": "**{player}:** {message}",
+                "title": "Game chat", "color": "#5865F2", "name": "TargetCS", "icon": "https://example.com/a.png",
+            }
+        })
+        self.assertEqual(output["format"], "embed")
+        self.assertEqual(output["message"]["content"], "**{player}:** {message}")
+        self.assertEqual(output["embed"]["title"], "Game chat")
+        self.assertEqual(output["embed"]["color"], "#5865F2")
+        self.assertEqual(output["sender"], {
+            "mode": "webhook", "name": "TargetCS", "avatar_url": "https://example.com/a.png"
+        })
+
+    def test_canonical_output_overrides_legacy_values_per_property(self):
+        output = normalize_event_output("join", {
+            "format": "embed", "message": "legacy",
+            "embed_style": {"title": "Legacy", "color": "#FF0000"},
+            "webhook": {"name": "Legacy sender"},
+        }, {
+            "adapter_config": {"events": {"join": {"output": {
+                "format": "embed", "message": {"content": "canonical"},
+                "embed": {"title": "Canonical"}, "sender": {"mode": "bot"},
+            }}}}
+        })
+        self.assertEqual(output["message"]["content"], "canonical")
+        self.assertEqual(output["embed"]["title"], "Canonical")
+        self.assertEqual(output["embed"]["color"], "#FF0000")
+        self.assertEqual(output["sender"], {"mode": "bot"})
+
+    def test_normalization_does_not_mutate_input_and_is_stable(self):
+        source = {"format": "embed", "embed_style": {"title": "Join"}}
+        binding = {"event_senders": {"join": {"mode": "webhook", "name": "TargetCS"}}}
+        first = normalize_event_output("join", source, binding)
+        second = normalize_event_output("join", source, binding)
+        self.assertEqual(first, second)
+        self.assertNotIn("output", source)
 
     def test_version_1_presets_still_pass_through_unchanged(self):
         legacy = {"id": "old", "name": "Old", "out": {}, "in": {"patterns": {"join": "^j$"}}}
