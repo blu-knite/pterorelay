@@ -398,7 +398,7 @@ test('agent secrets are encrypted at rest and rotation replaces the previous sec
     $storedSecret = DB::table('ext_pterorelay_agents')->where('public_id', $agentId)->value('secret');
 
     expect($storedSecret)->not->toBe($initialSecret)
-        ->and(\\PteroRelay\\Models\\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($initialSecret);
+        ->and(\PteroRelay\Models\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($initialSecret);
 
     $rotated = $this->postJson('/api/admin/extensions/pterorelay-discord/agents/'.$agentId.'/rotate-secret')
         ->assertOk()
@@ -409,5 +409,5 @@ test('agent secrets are encrypted at rest and rotation replaces the previous sec
 
     expect($newSecret)->not->toBe($initialSecret)
         ->and($newStoredSecret)->not->toBe($newSecret)
-        ->and(\\PteroRelay\\Models\\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($newSecret);
+        ->and(\PteroRelay\Models\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($newSecret);
 });
