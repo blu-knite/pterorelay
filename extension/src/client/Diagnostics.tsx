@@ -36,7 +36,9 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
     const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState('');
     const [historyPage, setHistoryPage] = useState(1);
     const [historyResult, setHistoryResult] = useState<DiagnosticHistoryPage | null>(null);
-    const [historyLoading, setHistoryLoading] = useState(false);
+    const [historyLoading, setHistoryLoading] = useState(true);
+    const [historyError, setHistoryError] = useState<string | null>(null);
+    const [historyRequestVersion, setHistoryRequestVersion] = useState(0);
     useEffect(() => {
         const timeout = window.setTimeout(() => setDebouncedHistoryQuery(historyQuery), 300);
         return () => window.clearTimeout(timeout);
@@ -45,6 +47,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
         let cancelled = false;
         const load = async () => {
             setHistoryLoading(true);
+            setHistoryError(null);
             try {
                 const response = await http.get('/api/admin/extensions/pterorelay-discord/diagnostic-history', { params: {
                     page: historyPage, per_page: 25,
@@ -56,14 +59,17 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                 }});
                 if (!cancelled) setHistoryResult(response.data);
             } catch (error) {
-                if (!cancelled) toast.error(httpErrorToHuman(error));
+                if (!cancelled) {
+                    setHistoryResult(null);
+                    setHistoryError(httpErrorToHuman(error));
+                }
             } finally {
                 if (!cancelled) setHistoryLoading(false);
             }
         };
         void load();
         return () => { cancelled = true; };
-    }, [historyAgentFilter, historyStatus, historySeverity, historyKind, debouncedHistoryQuery, historyPage]);
+    }, [historyAgentFilter, historyStatus, historySeverity, historyKind, debouncedHistoryQuery, historyPage, historyRequestVersion]);
     const entries = useMemo(() => overview.agents.flatMap((agent) =>
         (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })),
     ), [overview.agents]);
@@ -94,7 +100,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
         </p>}
         {entries.length > 0 && <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_2fr]">
             <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Agent
-                <select className={control} value={agentFilter} onChange={(event) => { setAgentFilter(event.target.value); setHistoryPage(1); }}>
+                <select className={control} value={agentFilter} onChange={(event) => { setAgentFilter(event.target.value); }}>
                     <option value="all">All agents</option>
                     {overview.agents.map((agent) => <option key={agent.public_id} value={agent.public_id}>{agent.name}</option>)}
                 </select>
@@ -166,6 +172,10 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                 </label>
             </div>
             {historyLoading ? <p className="prelay:text-sm prelay:text-muted-foreground">Loading history…</p>
+                : historyError ? <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-2">
+                    <p className="prelay:text-sm prelay:text-destructive">Could not load diagnostic history: {historyError}</p>
+                    <button type="button" className={control} onClick={() => setHistoryRequestVersion((version) => version + 1)}>Retry</button>
+                </div>
                 : !historyResult?.data?.length ? <p className="prelay:text-sm prelay:text-muted-foreground">No history events match these filters.</p>
                 : <div className="prelay:grid prelay:gap-2">{historyResult.data.map(({ agent, event }) => {
                     const target = server(event.server);
