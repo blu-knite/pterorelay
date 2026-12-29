@@ -351,6 +351,37 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
             self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice")
 
+    async def test_delivery_diagnostics_are_isolated_between_servers(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "Welcome {player}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        failure = discord.HTTPException(
+            Mock(status=500, reason="Server Error", headers={}),
+            "temporary Discord failure",
+        )
+        self.post_bot.side_effect = [failure, None]
+        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {}, clear=True):
+            await game_chat.deliver_game_event("srv", binding, event)
+            await game_chat.deliver_game_event("srv-2", binding, event)
+            self.assertIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+            self.assertNotIn(("srv-2", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+
     async def test_builtin_event_without_canonical_settings_keeps_legacy_delivery(self):
         event = GameEvent(
             kind="join", custom_name=None, custom_output=None, player="Alice",
