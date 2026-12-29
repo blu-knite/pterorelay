@@ -344,6 +344,70 @@ test('Discord token validation converts rejected credentials into a safe validat
         ->not->toContain('401: Unauthorized');
 });
 
+test('Discord token validation rejects malformed successful application metadata', function (): void {
+    Http::fake([
+        'discord.com/api/v10/applications/@me' => Http::response([
+            'id' => '',
+            'name' => 'PteroRelay Test',
+        ], 200),
+    ]);
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => 'syntactically-valid-token'])
+        ->assertStatus(502);
+
+    expect($response->getContent())
+        ->not->toContain('syntactically-valid-token')
+        ->not->toContain('invite_url');
+});
+
+test('Discord token validation tolerates an application without bot metadata', function (): void {
+    Http::fake([
+        'discord.com/api/v10/applications/@me' => Http::response([
+            'id' => '123456789012345678',
+            'name' => 'PteroRelay Test',
+            'flags' => 0,
+        ], 200),
+    ]);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => 'syntactically-valid-token'])
+        ->assertOk()
+        ->assertJsonPath('bot_name', '')
+        ->assertJsonPath('message_content', false);
+});
+
+test('Discord token validation converts connection failures into a safe gateway error', function (): void {
+    Http::fake(fn () => throw new \\Illuminate\\Http\\Client\\ConnectionException('connection timed out'));
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => 'syntactically-valid-token'])
+        ->assertStatus(502);
+
+    expect($response->getContent())
+        ->not->toContain('syntactically-valid-token')
+        ->not->toContain('connection timed out');
+});
+
+test('guild updates reject malformed channel identifiers and incomplete payloads', function (): void {
+    $agent = Support::agent();
+    $guildId = Support::guild($agent);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->putJson('/api/admin/extensions/pterorelay-discord/guilds/'.$guildId, [
+            'integration_channel_id' => 'not-a-discord-id',
+            'notification_channel_id' => null,
+        ])
+        ->assertUnprocessable();
+
+    $this->putJson('/api/admin/extensions/pterorelay-discord/guilds/'.$guildId, [
+        'integration_channel_id' => null,
+    ])->assertUnprocessable();
+
+    expect(DB::table('ext_pterorelay_guilds')->where('id', $guildId)->value('integration_channel_id'))
+        ->toBeNull();
+});
+
 test('Discord token validation hides upstream service failures', function (): void {
     Http::fake([
         'discord.com/api/v10/applications/@me' => Http::response(['message' => 'upstream internal detail'], 503),
