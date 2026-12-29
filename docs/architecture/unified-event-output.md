@@ -53,6 +53,12 @@ The machine-readable contract is
 - Templates are expanded using the event's available placeholders before Discord delivery.
 - The agent must validate the final Discord payload against Discord limits and report a useful
   event-specific error rather than silently dropping invalid properties.
+- Validation is performed after template expansion. Rendered values are not silently truncated;
+  over-limit fields are rejected and reported with the event ID.
+- Discord HTTP, connection, and timeout failures are reported as event-output diagnostics.
+  A diagnostic remains active until a later delivery succeeds; the agent does not automatically
+  retry a failed send, avoiding duplicate messages when Discord accepted a request but its
+  response was lost.
 
 ## Defaults and compatibility
 
