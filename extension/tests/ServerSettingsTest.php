@@ -491,7 +491,7 @@ test('the owner sees which chat channels other servers use, without their names'
         ->and($response->getContent())->not->toContain($third->name);
 });
 
-test('canonical plain output rejects stale embed configuration, function (): void {
+test('canonical plain output rejects stale embed configuration', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
 
