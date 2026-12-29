@@ -4,7 +4,7 @@ export type Bot = {
     id: string | null; name: string | null; application_id: string | null;
     message_content: boolean | null; guild_count: number | null; latency_ms: number | null;
 };
-export type Problem = { kind: string; server: string | null; guild: string | null; message: string; since: string | null };
+export type Problem = { kind: string; severity?: 'warning' | 'error'; server: string | null; guild: string | null; message: string; since: string | null };
 export type AgentInfo = {
     public_id: string; name: string; version: string | null; last_seen_at: string | null; server_uuid: string | null;
     bot: Bot | null; diagnostics: { problems?: Problem[]; relayed?: number; live?: number; websocket?: number } | null;
@@ -21,6 +21,7 @@ const control = 'prelay:min-h-9 prelay:rounded prelay:border prelay:border-borde
 export function Diagnostics({ overview }: { overview: OverviewInfo }) {
     const [agentFilter, setAgentFilter] = useState('all');
     const [kindFilter, setKindFilter] = useState('all');
+    const [severityFilter, setSeverityFilter] = useState('all');
     const [query, setQuery] = useState('');
     const entries = useMemo(() => overview.agents.flatMap((agent) =>
         (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })),
@@ -29,6 +30,8 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
     const filtered = entries.filter(({ agent, problem }) => {
         if (agentFilter !== 'all' && agent.public_id !== agentFilter) return false;
         if (kindFilter !== 'all' && problem.kind !== kindFilter) return false;
+        const severity = problem.severity ?? (problem.kind === 'setup' ? 'warning' : 'error');
+        if (severityFilter !== 'all' && severity !== severityFilter) return false;
         const needle = query.trim().toLocaleLowerCase();
         if (!needle) return true;
         return [agent.name, problem.kind, problem.message, problem.server ?? '', problem.guild ?? '']
@@ -48,7 +51,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
         {stats.length > 0 && <p className="prelay:text-sm prelay:text-muted-foreground">
             Reading {stats.reduce((sum, item) => sum + (item?.relayed ?? 0), 0)} server console(s), {stats.reduce((sum, item) => sum + (item?.live ?? 0), 0)} working: {stats.reduce((sum, item) => sum + (item?.websocket ?? 0), 0)} via the Wings websocket, the rest by polling.
         </p>}
-        {entries.length > 0 && <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_2fr]">
+        {entries.length > 0 && <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_2fr]">
             <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Agent
                 <select className={control} value={agentFilter} onChange={(event) => setAgentFilter(event.target.value)}>
                     <option value="all">All agents</option>
@@ -59,6 +62,13 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                 <select className={control} value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}>
                     <option value="all">All types</option>
                     {kinds.map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
+                </select>
+            </label>
+            <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Severity
+                <select className={control} value={severityFilter} onChange={(event) => setSeverityFilter(event.target.value)}>
+                    <option value="all">All severities</option>
+                    <option value="error">Errors</option>
+                    <option value="warning">Warnings</option>
                 </select>
             </label>
             <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Search
@@ -73,6 +83,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                     const target = server(problem.server);
                     return <li key={`${agent.public_id}-${problem.kind}-${problem.server ?? 'global'}-${problem.since ?? index}-${index}`} className="prelay:rounded prelay:border prelay:border-border prelay:p-3">
                         <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-2">
+                            <span className={`prelay:rounded prelay:px-2 prelay:py-0.5 prelay:text-xs ${ (problem.severity ?? (problem.kind === 'setup' ? 'warning' : 'error')) === 'error' ? 'prelay:bg-destructive/10 prelay:text-destructive' : 'prelay:bg-muted prelay:text-muted-foreground' }`}>{(problem.severity ?? (problem.kind === 'setup' ? 'warning' : 'error')).toUpperCase()}</span>
                             <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{problem.kind.replaceAll('_', ' ')}</span>
                             <span className="prelay:font-medium">{target ? <a className={link} href={`/server/${target.identifier}/discord`}>{target.name}</a> : problem.server ?? 'Agent-wide'}</span>
                             {problem.guild && <span className="prelay:text-xs prelay:text-muted-foreground">Guild {problem.guild}</span>}
