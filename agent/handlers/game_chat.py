@@ -261,7 +261,9 @@ def _render_canonical_output(output: dict, event, server_name: str, binding: dic
             continue
         name, value = _fill(field.get("name"), values), _fill(field.get("value"), values)
         if name and value:
-            embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+            # Keep the rendered value intact so Discord-limit validation can report
+            # the actual configuration error instead of silently changing the output.
+            embed.add_field(name=name, value=value, inline=bool(field.get("inline")))
     thumbnail = _render_url(config.get("thumbnail"), url_values)
     if thumbnail:
         embed.set_thumbnail(url=thumbnail)
@@ -326,17 +328,26 @@ async def _deliver_canonical_output(
         EVENT_OUTPUT_PROBLEMS[problem_key] = f"Event {event_id}: {problem}"
         logger.warning("Canonical output for event %s on %s rejected: %s", event_id, server_id, problem)
         return True
+    try:
+        if embed is not None:
+            if webhook:
+                await CHAT_RELAY.post_embed(channel, embed, text=content, username=username, avatar_url=avatar)
+            else:
+                await CHAT_RELAY.post_bot(channel, text=content, embed=embed)
+        elif content:
+            if webhook:
+                await CHAT_RELAY.post_plain(channel, content, username=username, avatar_url=avatar)
+            else:
+                await CHAT_RELAY.post_bot(channel, text=content)
+    except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        detail = f"Discord delivery failed ({type(exc).__name__}): {exc}"
+        EVENT_OUTPUT_PROBLEMS[problem_key] = f"Event {event_id}: {detail}"[:300]
+        logger.warning(
+            "Canonical output for event %s on %s could not be delivered: %s",
+            event_id, server_id, detail,
+        )
+        return True
     EVENT_OUTPUT_PROBLEMS.pop(problem_key, None)
-    if embed is not None:
-        if webhook:
-            await CHAT_RELAY.post_embed(channel, embed, text=content, username=username, avatar_url=avatar)
-        else:
-            await CHAT_RELAY.post_bot(channel, text=content, embed=embed)
-    elif content:
-        if webhook:
-            await CHAT_RELAY.post_plain(channel, content, username=username, avatar_url=avatar)
-        else:
-            await CHAT_RELAY.post_bot(channel, text=content)
     return True
 
 
