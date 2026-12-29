@@ -71,6 +71,7 @@ final readonly class AgentController
             'diagnostics.live' => ['nullable', 'integer', 'min:0'],
             'diagnostics.problems' => ['nullable', 'array', 'max:100'],
             'diagnostics.problems.*.kind' => ['required', 'string', 'max:40'],
+            'diagnostics.problems.*.severity' => ['sometimes', 'string', 'in:warning,error'],
             'diagnostics.problems.*.server' => ['nullable', 'string', 'max:36'],
             'diagnostics.problems.*.guild' => ['nullable', 'string', 'regex:/^\d{1,20}$/'],
             'diagnostics.problems.*.message' => ['required', 'string', 'max:300'],
