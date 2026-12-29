@@ -88,8 +88,10 @@ def collect_diagnostics() -> dict:
     def add(kind: str, server_id: str | None, message: str, guild: str | None = None) -> None:
         key = (kind, server_id or "", message)
         since = m_chat.PROBLEM_SINCE.setdefault(key, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        severity = "warning" if kind == "setup" else "error"
         problems.append({
-            "kind": kind, "server": m_state.AGENT_SERVER_UUIDS.get(server_id or "") or server_id,
+            "kind": kind, "severity": severity,
+            "server": m_state.AGENT_SERVER_UUIDS.get(server_id or "") or server_id,
             "guild": guild, "message": message[:300], "since": since,
         })
 
