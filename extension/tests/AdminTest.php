@@ -505,6 +505,40 @@ test('agent deletion returns not found for an unknown agent', function (): void 
         ->assertNotFound();
 });
 
+test('agent deletion cascades its diagnostic history', function (): void {
+    $agent = Support::agent();
+    DB::table('ext_pterorelay_diagnostic_events')->insert([
+        'agent_id' => $agent->id,
+        'fingerprint' => hash('sha256', 'agent-delete-cascade'),
+        'kind' => 'event_output',
+        'severity' => 'error',
+        'server_uuid' => null,
+        'guild_id' => null,
+        'message' => 'This history belongs to the deleted agent.',
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+        'resolved_at' => null,
+    ]);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->deleteJson('/api/admin/extensions/pterorelay-discord/agents/'.$agent->public_id)
+        ->assertNoContent();
+
+    expect(DB::table('ext_pterorelay_agents')->where('id', $agent->id)->exists())->toBeFalse()
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $agent->id)->exists())->toBeFalse();
+});
+
+test('agent creation returns a one-time 256-bit hexadecimal secret', function (): void {
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/agents', ['name' => 'Secret format test'])
+        ->assertCreated();
+
+    $secret = $response->json('secret');
+
+    expect($secret)->toMatch('/^[a-f0-9]{64}$/')
+        ->and($response->json())->not->toHaveKey('encrypted_secret');
+});
+
 test('guild updates persist channels belonging to the selected Discord server', function (): void {
     $agent = Support::agent();
     $guildId = Support::guild($agent, '444444444444444444');
