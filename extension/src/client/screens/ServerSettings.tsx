@@ -887,6 +887,9 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 </span>}
             </label>
         </div>
+        {binding.game_adapter && !adapter && adapters.length > 0 && <p className="prelay:rounded-md prelay:border prelay:border-warning prelay:bg-warning/10 prelay:p-3 prelay:text-sm prelay:text-warning" role="alert">
+            The selected preset “{binding.game_adapter}” is no longer reported by this agent. Its saved overrides and disabled features have been preserved. Select an available game preset and save to resume the integration.
+        </p>}
         {adapter && <>
             {adapter.notes && <p className="prelay:text-sm prelay:text-muted-foreground">{adapter.notes}</p>}
             {adapter.status && <p className={`prelay:text-sm ${adapter.status === 'verified' ? 'prelay:text-muted-foreground' : 'prelay:text-warning'}`}>{adapter.status === 'verified' ? '✓ ' : '⚠ '}{STATUS_TEXT[adapter.status]}</p>}
