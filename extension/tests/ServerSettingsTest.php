@@ -490,18 +490,8 @@ test('the owner sees which chat channels other servers use, without their names'
         ->and($response->getContent())->not->toContain($other->name)
         ->and($response->getContent())->not->toContain($third->name);
 });
-,
-            'output' => ['format' => 'embed', 'sender' => ['mode' => 'bot']],
-        ]]]],
-    ] as $config) {
-        $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
-            'chat_enabled' => false,
-            'adapter_config' => $config,
-        ]))->assertUnprocessable();
-    }
-});
 
-test('canonical plain output rejects stale embed configuration', function (): void {
+test('canonical plain output rejects stale embed configuration, function (): void {
     [$owner, $server] = $this->generateTestAccount();
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
 
