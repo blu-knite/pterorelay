@@ -74,6 +74,8 @@ export function EventOutputEditor({ value, onChange, disabled = false }: {
                 </div>
                 <Field label="Description" value={embed.description} maxLength={4096} multiline disabled={disabled}
                     placeholder="Welcome {player} to {server}" onChange={(description) => patchEmbed({ description })} />
+                <Field label="Message alongside embed (optional)" value={value.message?.content} maxLength={2000} multiline disabled={disabled}
+                    placeholder="Additional text sent outside the embed" onChange={(content) => onChange({ ...value, message: { ...(value.message ?? {}), content } })} />
                 <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
                     <label className={labelClass}><span className={labelText}>Embed colour</span>
                         <input type="color" disabled={disabled} value={embed.color ?? '#5865F2'} onChange={(event) => patchEmbed({ color: event.target.value.toUpperCase() })} />
@@ -131,7 +133,7 @@ export function EventOutputEditor({ value, onChange, disabled = false }: {
                         <div className="prelay:whitespace-pre-wrap prelay:text-sm">{previewDescription}</div>
                         {fields.length > 0 && <div className="prelay:grid prelay:grid-cols-2 prelay:gap-2">{fields.map((field, index) => <div key={index} className={field.inline ? '' : 'prelay:col-span-2'}><div className="prelay:text-xs prelay:font-semibold">{field.name || 'Field'}</div><div className="prelay:whitespace-pre-wrap prelay:text-xs">{field.value || 'Value'}</div></div>)}</div>}
                         {footer.text && <div className="prelay:mt-1 prelay:border-t prelay:border-border prelay:pt-1 prelay:text-xs prelay:text-muted-foreground">{footer.text}</div>}
-                    </div>}
+                    </div></>}
                 </div>
             </div>
         </div>
