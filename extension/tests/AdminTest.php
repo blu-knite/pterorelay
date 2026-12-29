@@ -35,3 +35,30 @@ test('the admin overview reports current PteroRelay dashboard data', function ()
 
     expect($response->json())->not->toHaveKey('php');
 });
+
+test('the admin overview includes recent diagnostic history for each agent', function (): void {
+    $agent = Support::agent();
+    $now = now();
+    DB::table('ext_pterorelay_diagnostic_events')->insert([
+        'agent_id' => $agent->id,
+        'fingerprint' => hash('sha256', 'event-output'),
+        'kind' => 'event_output',
+        'severity' => 'error',
+        'server_uuid' => null,
+        'guild_id' => null,
+        'message' => 'Invalid event output.',
+        'first_seen_at' => $now->copy()->subMinutes(5),
+        'last_seen_at' => $now->copy()->subMinute(),
+        'resolved_at' => $now,
+    ]);
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/overview')
+        ->assertOk();
+
+    $history = collect($response->json('agents'))->firstWhere('public_id', $agent->public_id)['diagnostic_history'];
+    expect($history)->toHaveCount(1)
+        ->and($history[0]['kind'])->toBe('event_output')
+        ->and($history[0]['severity'])->toBe('error')
+        ->and($history[0]['resolved_at'])->not->toBeNull();
+});
