@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { http, httpErrorToHuman, toast } from '@pterodactyl/sdk';
 
 export type Bot = {
     id: string | null; name: string | null; application_id: string | null;
     message_content: boolean | null; guild_count: number | null; latency_ms: number | null;
 };
 export type Problem = { kind: string; severity?: 'warning' | 'error'; server: string | null; guild: string | null; message: string; since: string | null };
-export type DiagnosticHistory = { kind: string; severity: 'warning' | 'error'; server: string | null; guild: string | null; message: string; first_seen_at: string; last_seen_at: string; resolved_at: string | null };
+export type DiagnosticHistory = { id: number; kind: string; severity: 'warning' | 'error'; server: string | null; guild: string | null; message: string; first_seen_at: string; last_seen_at: string; resolved_at: string | null };
 export type AgentInfo = {
     public_id: string; name: string; version: string | null; last_seen_at: string | null; server_uuid: string | null;
     bot: Bot | null; diagnostics: { problems?: Problem[]; relayed?: number; live?: number; websocket?: number } | null;
@@ -29,6 +30,32 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
     const [historySeverity, setHistorySeverity] = useState('all');
     const [historyKind, setHistoryKind] = useState('all');
     const [historyQuery, setHistoryQuery] = useState('');
+    const [historyPage, setHistoryPage] = useState(1);
+    const [historyResult, setHistoryResult] = useState<any>(null);
+    const [historyLoading, setHistoryLoading] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        const load = async () => {
+            setHistoryLoading(true);
+            try {
+                const response = await http.get('/api/admin/extensions/pterorelay-discord/diagnostic-history', { params: {
+                    page: historyPage, per_page: 25,
+                    ...(agentFilter !== 'all' ? { agent: agentFilter } : {}),
+                    ...(historyStatus !== 'all' ? { status: historyStatus } : {}),
+                    ...(historySeverity !== 'all' ? { severity: historySeverity } : {}),
+                    ...(historyKind !== 'all' ? { kind: historyKind } : {}),
+                    ...(historyQuery.trim() ? { search: historyQuery.trim() } : {}),
+                }});
+                if (!cancelled) setHistoryResult(response.data);
+            } catch (error) {
+                if (!cancelled) toast.error(httpErrorToHuman(error));
+            } finally {
+                if (!cancelled) setHistoryLoading(false);
+            }
+        };
+        void load();
+        return () => { cancelled = true; };
+    }, [agentFilter, historyStatus, historySeverity, historyKind, historyQuery, historyPage]);
     const entries = useMemo(() => overview.agents.flatMap((agent) =>
         (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })),
     ), [overview.agents]);
@@ -99,67 +126,61 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                     </li>;
                 })}</ul>
             </section>)}</div>}
-        {overview.agents.some((agent) => (agent.diagnostic_history?.length ?? 0) > 0) && (() => {
-            const history = overview.agents.flatMap((agent) => (agent.diagnostic_history ?? []).map((event) => ({ agent, event })));
-            const historyKinds = [...new Set(history.map(({ event }) => event.kind))].sort();
-            const filteredHistory = history.filter(({ agent, event }) => {
-                if (agentFilter !== 'all' && agent.public_id !== agentFilter) return false;
-                if (historyStatus === 'active' && event.resolved_at) return false;
-                if (historyStatus === 'resolved' && !event.resolved_at) return false;
-                if (historySeverity !== 'all' && event.severity !== historySeverity) return false;
-                if (historyKind !== 'all' && event.kind !== historyKind) return false;
-                const needle = historyQuery.trim().toLocaleLowerCase();
-                return !needle || [agent.name, event.kind, event.message, event.server ?? '', event.guild ?? '']
-                    .some((value) => value.toLocaleLowerCase().includes(needle));
-            });
-            return <section className="prelay:grid prelay:gap-3">
-                <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:justify-between prelay:gap-2">
-                    <h3 className="prelay:text-sm prelay:font-semibold">Diagnostic history</h3>
-                    <span className="prelay:text-xs prelay:text-muted-foreground">{filteredHistory.length} of {history.length} event(s)</span>
-                </div>
-                <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_2fr]">
-                    <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Status
-                        <select className={control} value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value)}>
-                            <option value="all">Active and resolved</option><option value="active">Active</option><option value="resolved">Resolved</option>
-                        </select>
-                    </label>
-                    <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Type
-                        <select className={control} value={historyKind} onChange={(event) => setHistoryKind(event.target.value)}>
-                            <option value="all">All types</option>{historyKinds.map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
-                        </select>
-                    </label>
-                    <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Severity
-                        <select className={control} value={historySeverity} onChange={(event) => setHistorySeverity(event.target.value)}>
-                            <option value="all">All severities</option><option value="error">Errors</option><option value="warning">Warnings</option>
-                        </select>
-                    </label>
-                    <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Search history
-                        <input className={control} value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} placeholder="Agent, server, guild, or message" />
-                    </label>
-                </div>
-                {filteredHistory.length === 0 ? <p className="prelay:text-sm prelay:text-muted-foreground">No history events match these filters.</p>
-                    : <div className="prelay:grid prelay:gap-2">{filteredHistory.map(({ agent, event }) => {
-                        const target = server(event.server);
-                        return <details key={`${agent.public_id}-${event.kind}-${event.server ?? 'global'}-${event.first_seen_at}-${event.message}`} className="prelay:rounded prelay:border prelay:border-border">
-                            <summary className="prelay:cursor-pointer prelay:list-none prelay:p-3">
-                                <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-2">
-                                    <span className={`prelay:rounded prelay:px-2 prelay:py-0.5 prelay:text-xs ${event.severity === 'error' ? 'prelay:bg-destructive/10 prelay:text-destructive' : 'prelay:bg-muted prelay:text-muted-foreground'}`}>{event.severity.toUpperCase()}</span>
-                                    <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{event.kind.replaceAll('_', ' ')}</span>
-                                    <span className="prelay:font-medium">{target ? <a className={link} href={`/server/${target.identifier}/discord`} onClick={(click) => click.stopPropagation()}>{target.name}</a> : event.server ?? 'Agent-wide'}</span>
-                                    <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{event.resolved_at ? 'Resolved' : 'Active'}</span>
-                                    <span className="prelay:text-xs prelay:text-muted-foreground">{agent.name}</span>
-                                </div>
-                                <p className="prelay:mt-1 prelay:text-sm">{event.message}</p>
-                            </summary>
-                            <div className="prelay:border-t prelay:border-border prelay:px-3 prelay:py-2 prelay:text-xs prelay:text-muted-foreground">
-                                {event.guild && <p>Guild: {event.guild}</p>}
-                                <p>First seen: {new Date(event.first_seen_at).toLocaleString()}</p>
-                                <p>Last seen: {new Date(event.last_seen_at).toLocaleString()}</p>
-                                {event.resolved_at && <p>Resolved: {new Date(event.resolved_at).toLocaleString()}</p>}
+        <section className="prelay:grid prelay:gap-3">
+            <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:justify-between prelay:gap-2">
+                <h3 className="prelay:text-sm prelay:font-semibold">Diagnostic history</h3>
+                <span className="prelay:text-xs prelay:text-muted-foreground">{historyResult?.total ?? 0} event(s)</span>
+            </div>
+            <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_2fr]">
+                <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Status
+                    <select className={control} value={historyStatus} onChange={(event) => { setHistoryStatus(event.target.value); setHistoryPage(1); }}>
+                        <option value="all">Active and resolved</option><option value="active">Active</option><option value="resolved">Resolved</option>
+                    </select>
+                </label>
+                <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Type
+                    <select className={control} value={historyKind} onChange={(event) => { setHistoryKind(event.target.value); setHistoryPage(1); }}>
+                        <option value="all">All types</option>{[...new Set(overview.agents.flatMap((agent) => (agent.diagnostics?.problems ?? []).map((problem) => problem.kind)))].sort().map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
+                    </select>
+                </label>
+                <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Severity
+                    <select className={control} value={historySeverity} onChange={(event) => { setHistorySeverity(event.target.value); setHistoryPage(1); }}>
+                        <option value="all">All severities</option><option value="error">Errors</option><option value="warning">Warnings</option>
+                    </select>
+                </label>
+                <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Search history
+                    <input className={control} value={historyQuery} onChange={(event) => { setHistoryQuery(event.target.value); setHistoryPage(1); }} placeholder="Agent, server, guild, or message" />
+                </label>
+            </div>
+            {historyLoading ? <p className="prelay:text-sm prelay:text-muted-foreground">Loading history…</p>
+                : !historyResult?.data?.length ? <p className="prelay:text-sm prelay:text-muted-foreground">No history events match these filters.</p>
+                : <div className="prelay:grid prelay:gap-2">{historyResult.data.map(({ agent, event }) => {
+                    const target = server(event.server);
+                    return <details key={event.id} className="prelay:rounded prelay:border prelay:border-border">
+                        <summary className="prelay:cursor-pointer prelay:list-none prelay:p-3">
+                            <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-2">
+                                <span className={"prelay:rounded prelay:px-2 prelay:py-0.5 prelay:text-xs " + (event.severity === 'error' ? 'prelay:bg-destructive/10 prelay:text-destructive' : 'prelay:bg-muted prelay:text-muted-foreground')}>{event.severity.toUpperCase()}</span>
+                                <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{event.kind.replaceAll('_', ' ')}</span>
+                                <span className="prelay:font-medium">{target ? <a className={link} href={"/server/" + target.identifier + "/discord"} onClick={(click) => click.stopPropagation()}>{target.name}</a> : event.server ?? 'Agent-wide'}</span>
+                                <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{event.resolved_at ? 'Resolved' : 'Active'}</span>
+                                <span className="prelay:text-xs prelay:text-muted-foreground">{agent.name}</span>
                             </div>
-                        </details>;
-                    })}</div>}
-            </section>;
-        })()}
+                            <p className="prelay:mt-1 prelay:text-sm">{event.message}</p>
+                        </summary>
+                        <div className="prelay:border-t prelay:border-border prelay:px-3 prelay:py-2 prelay:text-xs prelay:text-muted-foreground">
+                            {event.guild && <p>Guild: {event.guild}</p>}
+                            <p>First seen: {new Date(event.first_seen_at).toLocaleString()}</p>
+                            <p>Last seen: {new Date(event.last_seen_at).toLocaleString()}</p>
+                            {event.resolved_at && <p>Resolved: {new Date(event.resolved_at).toLocaleString()}</p>}
+                        </div>
+                    </details>;
+                })}</div>}
+            <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-2">
+                <span className="prelay:text-xs prelay:text-muted-foreground">Page {historyResult?.current_page ?? 1} of {historyResult?.last_page ?? 1}</span>
+                <div className="prelay:flex prelay:gap-2">
+                    <button type="button" className={control} disabled={historyLoading || historyPage <= 1} onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}>Previous</button>
+                    <button type="button" className={control} disabled={historyLoading || !historyResult || historyPage >= historyResult.last_page} onClick={() => setHistoryPage((page) => page + 1)}>Next</button>
+                </div>
+            </div>
+        </section>
     </section>;
 }
