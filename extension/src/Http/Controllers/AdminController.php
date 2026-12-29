@@ -97,7 +97,9 @@ final class AdminController
         $page = $query->orderByDesc('events.first_seen_at')->orderByDesc('events.id')
             ->paginate((int) ($filters['per_page'] ?? 25));
 
-        $items = collect($page->items())->map(static fn (object $event): array => [
+        /** @var list<object> $pageItems */
+        $pageItems = $page->items();
+        $items = array_map(static fn (object $event): array => [
             'agent' => ['public_id' => $event->agent_public_id, 'name' => $event->agent_name],
             'event' => [
                 'id' => $event->id, 'kind' => $event->kind, 'severity' => $event->severity,
@@ -105,7 +107,7 @@ final class AdminController
                 'first_seen_at' => $event->first_seen_at, 'last_seen_at' => $event->last_seen_at,
                 'resolved_at' => $event->resolved_at,
             ],
-        ]);
+        ], $pageItems);
 
         return new JsonResponse([
             'data' => $items,
