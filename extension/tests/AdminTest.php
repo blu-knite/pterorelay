@@ -53,11 +53,24 @@ test('diagnostic history is filterable and paginated across agents', function ()
         'resolved_at' => $now,
     ]);
 
+    DB::table('ext_pterorelay_diagnostic_events')->insert([
+        'agent_id' => $agent->id,
+        'fingerprint' => hash('sha256', 'chat-input'),
+        'kind' => 'chat_input',
+        'severity' => 'warning',
+        'server_uuid' => null,
+        'guild_id' => null,
+        'message' => 'Chat input is unavailable.',
+        'first_seen_at' => $now->copy()->subMinutes(3),
+        'last_seen_at' => $now->copy()->subMinutes(2),
+        'resolved_at' => null,
+    ]);
+
     $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
         ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?per_page=10&status=resolved&severity=error&kind=event_output')
         ->assertOk()
         ->assertJsonPath('total', 1)
-        ->assertJsonPath('kinds.0', 'event_output')
+        ->assertJsonPath('kinds', ['chat_input', 'event_output'])
         ->assertJsonPath('current_page', 1)
         ->assertJsonPath('data.0.agent.public_id', $agent->public_id)
         ->assertJsonPath('data.0.event.kind', 'event_output')
