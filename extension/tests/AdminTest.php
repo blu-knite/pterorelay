@@ -120,3 +120,21 @@ test('diagnostic history pagination returns stable page metadata and rows', func
     expect($secondPage->json('data'))->toHaveCount(1)
         ->and($secondPage->json('data.0.event.message'))->toBe('Diagnostic event 11');
 });
+
+test('diagnostic history rejects invalid pagination and filter values', function (): void {
+    $user = User::factory()->create(['root_admin' => true]);
+    $this->actingAs($user);
+
+    foreach ([
+        'page=0',
+        'per_page=9',
+        'per_page=101',
+        'status=unknown',
+        'severity=critical',
+        'kind='.str_repeat('x', 41),
+        'search='.str_repeat('x', 101),
+    ] as $query) {
+        $this->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?'.$query)
+            ->assertUnprocessable();
+    }
+});
