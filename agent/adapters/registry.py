@@ -114,13 +114,23 @@ def event_list(preset: dict) -> list[dict]:
         if not isinstance(event, dict):
             continue
         style = event.get("embed_style") if isinstance(event.get("embed_style"), dict) else None
+        output = event.get("output") if isinstance(event.get("output"), dict) else None
+        message = output.get("message") if output and isinstance(output.get("message"), dict) else {}
+        sender = output.get("sender") if output and isinstance(output.get("sender"), dict) else {}
+        webhook = (
+            {"name": sender.get("name"), "icon": sender.get("avatar_url")}
+            if sender.get("mode") == "webhook"
+            else event.get("webhook") if isinstance(event.get("webhook"), dict) and event.get("webhook")
+            else None
+        )
         events.append({
             "id": event_id,
             "enabled": event.get("enabled", True) is not False,
-            "embed": bool(event.get("embed")),
-            "message": event.get("message") or None,
+            "embed": output.get("format") == "embed" if output else bool(event.get("embed")),
+            "message": message.get("content") if output else event.get("message") or None,
             "embed_style": style or None,
-            "webhook": event.get("webhook") if isinstance(event.get("webhook"), dict) and event.get("webhook") else None,
+            "webhook": webhook,
+            **({"output": output} if output else {}),
         })
     return events
 
