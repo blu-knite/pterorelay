@@ -548,6 +548,45 @@ test('agent creation returns a one-time 256-bit hexadecimal secret', function ()
         ->and($response->json())->not->toHaveKey('encrypted_secret');
 });
 
+test('guild updates do not partially persist when one channel is invalid', function (): void {
+    $agent = Support::agent();
+    $guildId = Support::guild($agent, '777777777777777777');
+    DB::table('ext_pterorelay_guilds')->where('id', $guildId)->update([
+        'integration_channel_id' => '888888888888888888',
+        'notification_channel_id' => '999999999999999999',
+    ]);
+    DB::table('ext_pterorelay_discord_channels')->insert([
+        'guild_id' => $guildId,
+        'discord_id' => '111111111111111112',
+        'name' => 'Valid integration channel',
+        'position' => 0,
+        'can_send' => true,
+        'can_webhook' => false,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->putJson('/api/admin/extensions/pterorelay-discord/guilds/'.$guildId, [
+            'integration_channel_id' => '111111111111111112',
+            'notification_channel_id' => '111111111111111113',
+        ])
+        ->assertUnprocessable();
+
+    $guild = DB::table('ext_pterorelay_guilds')->where('id', $guildId)->first();
+    expect($guild->integration_channel_id)->toBe('888888888888888888')
+        ->and($guild->notification_channel_id)->toBe('999999999999999999');
+});
+
+test('guild updates return not found for an unknown guild', function (): void {
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->putJson('/api/admin/extensions/pterorelay-discord/guilds/99999999', [
+            'integration_channel_id' => null,
+            'notification_channel_id' => null,
+        ])
+        ->assertNotFound();
+});
+
 test('guild updates persist channels belonging to the selected Discord server', function (): void {
     $agent = Support::agent();
     $guildId = Support::guild($agent, '444444444444444444');
