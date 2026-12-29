@@ -123,14 +123,30 @@ test('heartbeat diagnostics are persisted and cleared when an agent reports reco
     ])->assertSuccessful();
 
     expect(json_decode($this->agent->fresh()->diagnostics, true))
-        ->toMatchArray(['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1]);
+        ->toMatchArray(['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1])
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->count())->toBe(1);
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->count())->toBe(1)
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNull('resolved_at')->count())->toBe(1);
 
     agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
         'diagnostics' => ['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
     ])->assertSuccessful();
 
     expect(json_decode($this->agent->fresh()->diagnostics, true))
-        ->toMatchArray(['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1]);
+        ->toMatchArray(['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1])
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNotNull('resolved_at')->count())->toBe(1);
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->count())->toBe(2)
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNull('resolved_at')->count())->toBe(1);
 });
 
 test('config lists linked servers but never the agent\'s own server', function (): void {
