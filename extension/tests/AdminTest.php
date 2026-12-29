@@ -426,7 +426,7 @@ test('agent creation rejects missing and invalid names without creating records'
 });
 
 test('secret rotation returns not found for an unknown agent', function (): void {
-    $unknownId = (string) \\Illuminate\\Support\\Str::uuid();
+    $unknownId = (string) \Illuminate\Support\Str::uuid();
 
     $this->actingAs(User::factory()->create(['root_admin' => true]))
         ->postJson('/api/admin/extensions/pterorelay-discord/agents/'.$unknownId.'/rotate-secret')
@@ -434,7 +434,7 @@ test('secret rotation returns not found for an unknown agent', function (): void
 });
 
 test('agent deletion returns not found for an unknown agent', function (): void {
-    $unknownId = (string) \\Illuminate\\Support\\Str::uuid();
+    $unknownId = (string) \Illuminate\Support\Str::uuid();
 
     $this->actingAs(User::factory()->create(['root_admin' => true]))
         ->deleteJson('/api/admin/extensions/pterorelay-discord/agents/'.$unknownId)
