@@ -378,7 +378,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.post_bot.reset_mock()
             await game_chat.deliver_game_event("srv", binding, event)
             self.assertNotIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
-            self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice")
+            self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice", content_limit=2000)
 
     async def test_delivery_diagnostics_are_isolated_between_servers(self):
         event = GameEvent(
