@@ -1,6 +1,6 @@
 # Unified event output contract
 
-Status: proposed contract for the unified event-output refactor.
+Status: implemented contract. The panel editor, extension API validation, and agent renderer use this shape for built-in events, game chat, and custom console triggers.
 
 ## Scope
 
@@ -43,7 +43,7 @@ The machine-readable contract is
 
 - `format` selects the Discord payload: `plain` or `embed`.
 - `message.content` is optional accompanying message content. For `plain`, it is the message
-  body. For `embed`, it is optional text sent alongside the embed.
+  body. For `embed`, it is optional text sent alongside the embed and is editable in the panel.
 - `embed` is present only when `format` is `embed`. It supports color, author, title, URL,
   description, up to 25 fields, thumbnail, image, footer and timestamp.
 - `sender.mode` selects the Discord sender transport/identity: `bot` or `webhook`.
@@ -63,8 +63,9 @@ The machine-readable contract is
   compatibility period and normalized into this contract.
 - When both canonical and legacy values exist, canonical `output` wins per property; legacy
   values fill only missing canonical properties.
-- Writes from the new panel editor use only the canonical shape. Legacy fields are retained or
-  regenerated only as needed for older agents during the rollout.
+- Writes from the panel editor use only the canonical shape for event presentation. Legacy fields are retained when omitted by older clients and remain available as fallbacks during the compatibility period.
+- The extension API rejects embed output without an embed object and rejects plain output containing stale embed data.
+- The JSON Schema root references the output definition directly, so validating a document validates the actual contract.
 - A migration must be idempotent. Re-reading and saving an already-normalized configuration
   must not change its meaning.
 
