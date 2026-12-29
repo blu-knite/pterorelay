@@ -480,13 +480,22 @@ test('agent creation rejects missing and invalid names without creating records'
     $before = DB::table('ext_pterorelay_agents')->count();
     $user = User::factory()->create(['root_admin' => true]);
 
-    foreach ([[], ['name' => null], ['name' => ''], ['name' => str_repeat('a', 81)], ['name' => ['invalid']]] as $payload) {
+    foreach ([[], ['name' => null], ['name' => ''], ['name' => '   '], ['name' => str_repeat('a', 81)], ['name' => ['invalid']]] as $payload) {
         $this->actingAs($user)
             ->postJson('/api/admin/extensions/pterorelay-discord/agents', $payload)
             ->assertUnprocessable();
     }
 
     expect(DB::table('ext_pterorelay_agents')->count())->toBe($before);
+});
+
+test('agent creation trims surrounding whitespace from valid names', function (): void {
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/agents', ['name' => '  Managed agent  '])
+        ->assertCreated();
+
+    expect(DB::table('ext_pterorelay_agents')->where('public_id', $response->json('agent_id'))->value('name'))
+        ->toBe('Managed agent');
 });
 
 test('secret rotation returns not found for an unknown agent', function (): void {
