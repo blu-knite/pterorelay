@@ -88,7 +88,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
         </p>}
         {entries.length > 0 && <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_2fr]">
             <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Agent
-                <select className={control} value={agentFilter} onChange={(event) => setAgentFilter(event.target.value)}>
+                <select className={control} value={agentFilter} onChange={(event) => { setAgentFilter(event.target.value); setHistoryPage(1); }}>
                     <option value="all">All agents</option>
                     {overview.agents.filter((agent) => agent.diagnostics?.problems?.length).map((agent) => <option key={agent.public_id} value={agent.public_id}>{agent.name}</option>)}
                 </select>
