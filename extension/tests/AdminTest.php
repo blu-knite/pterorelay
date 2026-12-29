@@ -278,11 +278,11 @@ test('every admin API endpoint requires an authenticated root administrator', fu
     ];
 
     foreach ($endpoints as [$method, $uri]) {
-        $this->call($method, $uri)->assertUnauthorized();
+        $this->json($method, $uri)->assertUnauthorized();
     }
 
     $this->actingAs(User::factory()->create(['root_admin' => false]));
     foreach ($endpoints as [$method, $uri]) {
-        $this->call($method, $uri)->assertForbidden();
+        $this->json($method, $uri)->assertForbidden();
     }
 });
