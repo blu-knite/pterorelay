@@ -24,6 +24,8 @@ final class AdminController
         // Names for the servers diagnostics refer to, so the admin page can link to them.
         $uuids = Agent::query()->pluck('diagnostics')->flatMap(fn (mixed $value) => collect((array) data_get($decode($value), 'problems', []))->pluck('server'))
             ->filter()->unique()->values();
+        $uuids = $uuids->merge(DB::table('ext_pterorelay_diagnostic_events')->whereNotNull('server_uuid')->pluck('server_uuid'))
+            ->filter()->unique()->values();
         $servers = DB::table('servers')->whereIn('uuid', $uuids)->get(['uuid', 'name'])
             ->mapWithKeys(fn (object $server): array => [$server->uuid => ['name' => $server->name, 'identifier' => substr($server->uuid, 0, 8)]]);
 
