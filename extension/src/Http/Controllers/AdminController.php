@@ -53,7 +53,7 @@ final class AdminController
         $filters = $request->validate([
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:10', 'max:100'],
-            'agent' => ['sometimes', 'string', 'max:36'],
+            'agent' => ['sometimes', 'string', 'uuid'],
             'status' => ['sometimes', 'in:all,active,resolved'],
             'severity' => ['sometimes', 'in:all,error,warning'],
             'kind' => ['sometimes', 'string', 'max:40'],
