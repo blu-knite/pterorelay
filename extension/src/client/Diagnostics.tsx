@@ -28,6 +28,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
     const [kindFilter, setKindFilter] = useState('all');
     const [severityFilter, setSeverityFilter] = useState('all');
     const [query, setQuery] = useState('');
+    const [historyAgentFilter, setHistoryAgentFilter] = useState('all');
     const [historyStatus, setHistoryStatus] = useState('all');
     const [historySeverity, setHistorySeverity] = useState('all');
     const [historyKind, setHistoryKind] = useState('all');
@@ -47,7 +48,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
             try {
                 const response = await http.get('/api/admin/extensions/pterorelay-discord/diagnostic-history', { params: {
                     page: historyPage, per_page: 25,
-                    ...(agentFilter !== 'all' ? { agent: agentFilter } : {}),
+                    ...(historyAgentFilter !== 'all' ? { agent: historyAgentFilter } : {}),
                     ...(historyStatus !== 'all' ? { status: historyStatus } : {}),
                     ...(historySeverity !== 'all' ? { severity: historySeverity } : {}),
                     ...(historyKind !== 'all' ? { kind: historyKind } : {}),
@@ -62,7 +63,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
         };
         void load();
         return () => { cancelled = true; };
-    }, [agentFilter, historyStatus, historySeverity, historyKind, debouncedHistoryQuery, historyPage]);
+    }, [historyAgentFilter, historyStatus, historySeverity, historyKind, debouncedHistoryQuery, historyPage]);
     const entries = useMemo(() => overview.agents.flatMap((agent) =>
         (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })),
     ), [overview.agents]);
@@ -138,7 +139,13 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                 <h3 className="prelay:text-sm prelay:font-semibold">Diagnostic history</h3>
                 <span className="prelay:text-xs prelay:text-muted-foreground">{historyResult?.total ?? 0} event(s)</span>
             </div>
-            <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_2fr]">
+            <div className="prelay:grid prelay:gap-2 prelay:md:grid-cols-[1fr_1fr_1fr_1fr_2fr]">
+                <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Agent
+                    <select className={control} value={historyAgentFilter} onChange={(event) => { setHistoryAgentFilter(event.target.value); setHistoryPage(1); }}>
+                        <option value="all">All agents</option>
+                        {overview.agents.map((agent) => <option key={agent.public_id} value={agent.public_id}>{agent.name}</option>)}
+                    </select>
+                </label>
                 <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Status
                     <select className={control} value={historyStatus} onChange={(event) => { setHistoryStatus(event.target.value); setHistoryPage(1); }}>
                         <option value="all">Active and resolved</option><option value="active">Active</option><option value="resolved">Resolved</option>
