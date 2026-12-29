@@ -289,6 +289,68 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         })
         self.post_bot.assert_not_awaited()
 
+    async def test_oversized_canonical_embed_field_is_not_silently_truncated(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "embed",
+                            "embed": {"fields": [{"name": "Reason", "value": "x" * 1025}]},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {}, clear=True):
+            with self.assertLogs("ptero-bot", level="WARNING"):
+                await game_chat.deliver_game_event("srv", binding, event)
+            self.assertIn("field 1 value", game_chat.EVENT_OUTPUT_PROBLEMS[("srv", "join")])
+            self.assertIn("maximum 1024", game_chat.EVENT_OUTPUT_PROBLEMS[("srv", "join")])
+            self.post_bot.assert_not_awaited()
+
+    async def test_discord_delivery_failure_is_reported_and_success_clears_it(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": "Welcome {player}"},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {}, clear=True):
+            self.post_bot.side_effect = discord.HTTPException(
+                Mock(status=500, reason="Server Error", headers={}),
+                "Discord delivery failed",
+            )
+            await game_chat.deliver_game_event("srv", binding, event)
+            self.assertIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+            self.assertIn("Discord delivery failed", game_chat.EVENT_OUTPUT_PROBLEMS[("srv", "join")])
+
+            self.post_bot.side_effect = None
+            self.post_bot.reset_mock()
+            await game_chat.deliver_game_event("srv", binding, event)
+            self.assertNotIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
+            self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice")
+
     async def test_builtin_event_without_canonical_settings_keeps_legacy_delivery(self):
         event = GameEvent(
             kind="join", custom_name=None, custom_output=None, player="Alice",
