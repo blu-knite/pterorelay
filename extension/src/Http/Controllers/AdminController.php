@@ -186,7 +186,8 @@ final class AdminController
 
     public function createAgent(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:80', 'regex:/.*\\S.*/']]);
+        $data['name'] = trim($data['name']);
         $secret = bin2hex(random_bytes(32));
         $agent = Agent::query()->create([
             'public_id' => (string) Str::uuid(),
