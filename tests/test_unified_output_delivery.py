@@ -90,6 +90,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             "Alice Smith: griefing",
             username="Moderator",
             avatar_url="https://example.com/Alice%20Smith.png",
+            content_limit=2000,
         )
         self.post_bot.assert_not_awaited()
 
@@ -177,7 +178,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(game_chat.EVENT_OUTPUT_PROBLEMS, {("srv", "join"): "old failure"}, clear=True):
             await game_chat.deliver_game_event("srv", binding, event)
         self.assertNotIn(("srv", "join"), game_chat.EVENT_OUTPUT_PROBLEMS)
-        self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice")
+        self.post_bot.assert_awaited_once_with(self.channel, text="Welcome Alice", content_limit=2000)
 
     async def test_native_game_chat_uses_panel_canonical_output(self):
         event = GameEvent(
@@ -209,7 +210,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         await game_chat.deliver_game_event("srv", binding, event)
 
         self.post_bot.assert_awaited_once_with(
-            self.channel, text="[TargetCS] Alice: hello"
+            self.channel, text="[TargetCS] Alice: hello", content_limit=2000
         )
         self.post_plain.assert_not_awaited()
 
@@ -246,6 +247,7 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             "Welcome Alice",
             username="Server TargetCS",
             avatar_url="https://example.com/Alice.png",
+            content_limit=2000,
         )
         self.post_bot.assert_not_awaited()
 
@@ -286,8 +288,35 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
             "text": "Game chat",
             "username": "Player Alice Smith",
             "avatar_url": "https://example.com/Alice%20Smith.png",
+            "content_limit": 2000,
         })
         self.post_bot.assert_not_awaited()
+
+    async def test_canonical_plain_output_uses_full_discord_content_limit(self):
+        event = GameEvent(
+            kind="join", custom_name=None, custom_output=None, player="Alice",
+            message=None, rank=None, raw="Alice joined", custom_captures={},
+        )
+        message = "x" * 1900
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {
+                "events": {
+                    "join": {
+                        "output": {
+                            "format": "plain",
+                            "message": {"content": message},
+                            "sender": {"mode": "bot"},
+                        }
+                    }
+                }
+            },
+        }
+        await game_chat.deliver_game_event("srv", binding, event)
+        self.post_bot.assert_awaited_once_with(
+            self.channel, text=message, content_limit=2000,
+        )
 
     async def test_oversized_canonical_embed_field_is_not_silently_truncated(self):
         event = GameEvent(
