@@ -109,7 +109,11 @@ final class AdminController
             ],
         ], $pageItems);
 
+        $kinds = DB::table('ext_pterorelay_diagnostic_events')
+            ->select('kind')->distinct()->orderBy('kind')->pluck('kind')->all();
+
         return new JsonResponse([
+            'kinds' => $kinds,
             'data' => $items,
             'current_page' => $page->currentPage(),
             'last_page' => $page->lastPage(),
