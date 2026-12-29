@@ -85,7 +85,7 @@ def collect_diagnostics() -> dict:
     """Problems the panel shows in Admin → PteroRelay, so nobody has to read the agent log."""
     problems: list[dict] = []
 
-    def add(kind: str, server_id: str | None, message: str, guild: str | None = None) -> None:
+    def add(kind: str, server_id: str | None, message: str, guild: str | None = None, diagnostic_key: str | None = None) -> None:
         key = (kind, server_id or "", message)
         since = m_chat.PROBLEM_SINCE.setdefault(key, datetime.now(timezone.utc).isoformat(timespec="seconds"))
         severity = "warning" if kind == "setup" else "error"
@@ -93,14 +93,15 @@ def collect_diagnostics() -> dict:
             "kind": kind, "severity": severity,
             "server": m_state.AGENT_SERVER_UUIDS.get(server_id or "") or server_id,
             "guild": guild, "message": message[:300], "since": since,
+            **({"key": diagnostic_key} if diagnostic_key else {}),
         })
 
     for server_id, problem in m_console.CONSOLE_RELAY_PROBLEMS.items():
         add("console", server_id, f"Reading the console failed: {problem}")
     for server_id, problem in m_chat.CHAT_OUT_PROBLEMS.items():
         add("chat_out", server_id, problem)
-    for (server_id, _event_id), problem in m_chat.EVENT_OUTPUT_PROBLEMS.items():
-        add("event_output", server_id, problem)
+    for (server_id, event_id), problem in m_chat.EVENT_OUTPUT_PROBLEMS.items():
+        add("event_output", server_id, problem, diagnostic_key=f"event_output:{event_id}")
     for server_id, bindings in m_state.AGENT_BINDINGS.items():
         for binding in bindings:
             if not binding.get("chat_enabled"):
