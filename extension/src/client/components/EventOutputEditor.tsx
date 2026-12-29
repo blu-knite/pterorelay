@@ -127,7 +127,7 @@ export function EventOutputEditor({ value, onChange, disabled = false }: {
             <div className="prelay:flex prelay:gap-2 prelay:rounded-md prelay:bg-muted/40 prelay:p-3">
                 <div className="prelay:min-w-0 prelay:flex-1">
                     <div className="prelay:text-xs prelay:text-muted-foreground">{sender.mode === 'webhook' ? (sender.name || 'Webhook') : 'PteroRelay bot'}</div>
-                    {value.format === 'plain' ? <p className="prelay:whitespace-pre-wrap prelay:text-sm">{value.message?.content || 'Message preview'}</p> : <div className="prelay:mt-1 prelay:grid prelay:gap-1 prelay:rounded-r-md prelay:border-l-4 prelay:bg-background prelay:p-3" style={{ borderLeftColor: embed.color ?? '#5865F2' }}>
+                    {value.format === 'plain' ? <p className="prelay:whitespace-pre-wrap prelay:text-sm">{value.message?.content || 'Message preview'}</p> : <>{value.message?.content && <p className="prelay:whitespace-pre-wrap prelay:text-sm">{value.message.content}</p>}<div className="prelay:mt-1 prelay:grid prelay:gap-1 prelay:rounded-r-md prelay:border-l-4 prelay:bg-background prelay:p-3" style={{ borderLeftColor: embed.color ?? '#5865F2' }}>
                         {author.name && <div className="prelay:text-xs prelay:font-semibold">{author.name}</div>}
                         {embed.title && <div className="prelay:font-semibold">{previewTitle}</div>}
                         <div className="prelay:whitespace-pre-wrap prelay:text-sm">{previewDescription}</div>
