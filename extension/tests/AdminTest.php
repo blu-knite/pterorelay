@@ -378,7 +378,7 @@ test('Discord token validation tolerates an application without bot metadata', f
 });
 
 test('Discord token validation converts connection failures into a safe gateway error', function (): void {
-    Http::fake(fn () => throw new \\Illuminate\\Http\\Client\\ConnectionException('connection timed out'));
+    Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('connection timed out'));
 
     $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
         ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => 'syntactically-valid-token'])
