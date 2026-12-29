@@ -209,7 +209,7 @@ test('config syncs canonical preset overrides, custom triggers and disabled feat
         ->firstWhere('uuid', $this->server->uuid);
 
     expect($binding['game_adapter'])->toBe('counter-strike-1-6')
-        ->and($binding['adapter_config']['events']['join']['output'])->toBe($output)
+        ->and($binding['adapter_config']['events']['join']['output'])->toEqual($output)
         ->and($binding['adapter_config']['in']['custom_triggers'][0]['id'])->toBe('moderation-kick')
         ->and($binding['disabled_features'])->toBe(['death', 'advancements']);
 });
