@@ -32,9 +32,14 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
     const [historySeverity, setHistorySeverity] = useState('all');
     const [historyKind, setHistoryKind] = useState('all');
     const [historyQuery, setHistoryQuery] = useState('');
+    const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState('');
     const [historyPage, setHistoryPage] = useState(1);
     const [historyResult, setHistoryResult] = useState<DiagnosticHistoryPage | null>(null);
     const [historyLoading, setHistoryLoading] = useState(false);
+    useEffect(() => {
+        const timeout = window.setTimeout(() => setDebouncedHistoryQuery(historyQuery), 300);
+        return () => window.clearTimeout(timeout);
+    }, [historyQuery]);
     useEffect(() => {
         let cancelled = false;
         const load = async () => {
@@ -46,7 +51,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                     ...(historyStatus !== 'all' ? { status: historyStatus } : {}),
                     ...(historySeverity !== 'all' ? { severity: historySeverity } : {}),
                     ...(historyKind !== 'all' ? { kind: historyKind } : {}),
-                    ...(historyQuery.trim() ? { search: historyQuery.trim() } : {}),
+                    ...(debouncedHistoryQuery.trim() ? { search: debouncedHistoryQuery.trim() } : {}),
                 }});
                 if (!cancelled) setHistoryResult(response.data);
             } catch (error) {
@@ -57,7 +62,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
         };
         void load();
         return () => { cancelled = true; };
-    }, [agentFilter, historyStatus, historySeverity, historyKind, historyQuery, historyPage]);
+    }, [agentFilter, historyStatus, historySeverity, historyKind, debouncedHistoryQuery, historyPage]);
     const entries = useMemo(() => overview.agents.flatMap((agent) =>
         (agent.diagnostics?.problems ?? []).map((problem) => ({ agent, problem })),
     ), [overview.agents]);
