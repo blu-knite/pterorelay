@@ -5,7 +5,7 @@ import unittest
 from adapters import validation
 from adapters.engine import dialect_for, merge_custom_triggers, parse_line
 from adapters.event_model import normalize_event_output, to_legacy
-from adapters.registry import PRESET_DIR, presets
+from adapters.registry import PRESET_DIR, event_list, presets
 
 PRESETS = sorted(PRESET_DIR.glob("*.json"))
 
@@ -71,6 +71,35 @@ class MigrationTests(unittest.TestCase):
         for preset in presets().values():
             self.assertNotIn("version", preset)
             self.assertNotIn("events", preset)
+
+
+    def test_panel_catalog_exposes_full_canonical_event_output(self):
+        output = {
+            "format": "embed",
+            "message": {"content": "{player} joined"},
+            "embed": {
+                "title": "Welcome",
+                "description": "{player} joined",
+                "image": "https://example.com/banner.png",
+            },
+            "sender": {
+                "mode": "webhook",
+                "name": "{player}",
+                "avatar_url": "https://example.com/{player}.png",
+            },
+        }
+        events = event_list(base_v2({"join": {
+            "pattern": "^JOIN (?P<player>.+)$",
+            "output": output,
+        }}))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["id"], "join")
+        self.assertTrue(events[0]["embed"])
+        self.assertEqual(events[0]["message"], "{player} joined")
+        self.assertEqual(events[0]["webhook"], {
+            "name": "{player}", "icon": "https://example.com/{player}.png",
+        })
+        self.assertEqual(events[0]["output"], output)
 
 
 class EventTests(unittest.TestCase):
