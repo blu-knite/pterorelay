@@ -475,7 +475,8 @@ test('guild updates persist channels belonging to the selected Discord server', 
         ])
         ->assertNoContent();
 
-    expect(DB::table('ext_pterorelay_guilds')->where('id', $guildId)->first())
-        ->integration_channel_id->toBe('555555555555555555')
-        ->notification_channel_id->toBe('666666666666666666');
+    $updatedGuild = DB::table('ext_pterorelay_guilds')->where('id', $guildId)->first();
+
+    expect($updatedGuild->integration_channel_id)->toBe('555555555555555555')
+        ->and($updatedGuild->notification_channel_id)->toBe('666666666666666666');
 });
