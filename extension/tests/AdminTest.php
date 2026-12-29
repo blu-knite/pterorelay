@@ -265,3 +265,24 @@ test('diagnostic history agent filter never returns another agents events', func
         ->not->toContain('second-agent-private-event')
         ->not->toContain($secondAgent->public_id);
 });
+
+test('every admin API endpoint requires an authenticated root administrator', function (): void {
+    $endpoints = [
+        ['GET', '/api/admin/extensions/pterorelay-discord/overview'],
+        ['GET', '/api/admin/extensions/pterorelay-discord/diagnostic-history'],
+        ['POST', '/api/admin/extensions/pterorelay-discord/discord/validate-token'],
+        ['PUT', '/api/admin/extensions/pterorelay-discord/guilds/1'],
+        ['POST', '/api/admin/extensions/pterorelay-discord/agents'],
+        ['POST', '/api/admin/extensions/pterorelay-discord/agents/'.Support::agent()->public_id.'/rotate-secret'],
+        ['DELETE', '/api/admin/extensions/pterorelay-discord/agents/'.Support::agent()->public_id],
+    ];
+
+    foreach ($endpoints as [$method, $uri]) {
+        $this->call($method, $uri)->assertUnauthorized();
+    }
+
+    $this->actingAs(User::factory()->create(['root_admin' => false]));
+    foreach ($endpoints as [$method, $uri]) {
+        $this->call($method, $uri)->assertForbidden();
+    }
+});
