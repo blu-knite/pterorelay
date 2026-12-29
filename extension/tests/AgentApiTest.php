@@ -359,6 +359,36 @@ test('the heartbeat prunes audit entries older than 90 days', function (): void 
         ->and(DB::table('ext_pterorelay_audit_logs')->where('id', $recent)->exists())->toBeTrue();
 });
 
+test('the heartbeat prunes only resolved diagnostic history older than 90 days', function (): void {
+    $insert = function (string $kind, ?\\DateTimeInterface $resolvedAt): int {
+        $seen = now()->subDays(100);
+        return (int) DB::table('ext_pterorelay_diagnostic_events')->insertGetId([
+            'agent_id' => $this->agent->id,
+            'fingerprint' => hash('sha256', $kind),
+            'kind' => $kind,
+            'severity' => 'error',
+            'server_uuid' => $this->server->uuid,
+            'guild_id' => null,
+            'message' => $kind,
+            'first_seen_at' => $seen,
+            'last_seen_at' => $seen,
+            'resolved_at' => $resolvedAt,
+        ]);
+    };
+    $oldResolved = $insert('old-resolved', now()->subDays(91));
+    $recentResolved = $insert('recent-resolved', now()->subDays(89));
+    $oldActive = $insert('old-active', null);
+    \\Illuminate\\Support\\Facades\\Cache::forget('pterorelay:diagnostic-prune');
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => []],
+    ])->assertSuccessful();
+
+    expect(DB::table('ext_pterorelay_diagnostic_events')->where('id', $oldResolved)->exists())->toBeFalse()
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('id', $recentResolved)->exists())->toBeTrue()
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('id', $oldActive)->exists())->toBeTrue();
+});
+
 test('the agent gets a websocket token that can only read the console', function (): void {
     Support::bind($this->server, $this->guild);
 
