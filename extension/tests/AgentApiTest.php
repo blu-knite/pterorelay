@@ -149,6 +149,27 @@ test('heartbeat diagnostics are persisted and cleared when an agent reports reco
         ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNull('resolved_at')->count())->toBe(1);
 });
 
+test('keyed diagnostics update their message without creating duplicate history rows', function (): void {
+    $problem = [
+        'kind' => 'event_output', 'key' => 'event_output:player_join', 'severity' => 'error',
+        'server' => $this->server->uuid, 'guild' => null, 'message' => 'Initial validation error.',
+    ];
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem]],
+    ])->assertSuccessful();
+
+    $problem['message'] = 'Updated validation error.';
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem]],
+    ])->assertSuccessful();
+
+    $events = DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->get();
+    expect($events)->toHaveCount(1)
+        ->and($events->first()->message)->toBe('Updated validation error.')
+        ->and($events->first()->resolved_at)->toBeNull();
+});
+
 test('config lists linked servers but never the agent\'s own server', function (): void {
     [, $own] = $this->generateTestAccount();
     Support::bind($this->server, $this->guild);
