@@ -83,6 +83,9 @@ final readonly class AgentController
                 $agent->forceFill([$field => $data[$field] === null ? null : json_encode($data[$field], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)])->save();
             }
         }
+        if (array_key_exists('diagnostics', $data)) {
+            $this->syncDiagnosticHistory($agent, $data['diagnostics']['problems'] ?? []);
+        }
         if (array_key_exists('self_server_uuid', $data) && $data['self_server_uuid'] !== $agent->server_uuid) {
             $agent->forceFill(['server_uuid' => $data['self_server_uuid']])->save();
         }
@@ -492,6 +495,56 @@ final readonly class AgentController
         $key = 'pterorelay:'.$key;
         abort_if($this->limiter->tooManyAttempts($key, $attempts), 429, 'Too many Discord operations.');
         $this->limiter->hit($key, 60);
+    }
+
+
+    /**
+     * Keep one active history row per unchanged problem. Repeated heartbeats update
+     * last_seen_at; disappeared problems are resolved, and later recurrences open
+     * a new row so each occurrence remains visible in history.
+     *
+     * @param array<int,array<string,mixed>> $problems
+     */
+    private function syncDiagnosticHistory(Agent $agent, array $problems): void
+    {
+        $now = now();
+        $current = [];
+        foreach ($problems as $problem) {
+            $severity = ($problem['severity'] ?? (($problem['kind'] ?? '') === 'setup' ? 'warning' : 'error')) === 'warning' ? 'warning' : 'error';
+            $identity = [
+                'kind' => (string) $problem['kind'],
+                'severity' => $severity,
+                'server_uuid' => $problem['server'] ?? null,
+                'guild_id' => $problem['guild'] ?? null,
+                'message' => (string) $problem['message'],
+            ];
+            $fingerprint = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $current[$fingerprint] = $identity;
+        }
+
+        DB::transaction(function () use ($agent, $current, $now): void {
+            $active = DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $agent->id)
+                ->whereNull('resolved_at')->lockForUpdate()->get()->keyBy('fingerprint');
+
+            foreach ($active as $fingerprint => $event) {
+                if (!array_key_exists($fingerprint, $current)) {
+                    DB::table('ext_pterorelay_diagnostic_events')->where('id', $event->id)->update([
+                        'resolved_at' => $now, 'last_seen_at' => $now,
+                    ]);
+                    continue;
+                }
+
+                DB::table('ext_pterorelay_diagnostic_events')->where('id', $event->id)->update(['last_seen_at' => $now]);
+                unset($current[$fingerprint]);
+            }
+
+            foreach ($current as $fingerprint => $identity) {
+                DB::table('ext_pterorelay_diagnostic_events')->insert($identity + [
+                    'agent_id' => $agent->id, 'fingerprint' => $fingerprint,
+                    'first_seen_at' => $now, 'last_seen_at' => $now, 'resolved_at' => null,
+                ]);
+            }
+        });
     }
 
     private function agent(Request $request): Agent
