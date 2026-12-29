@@ -411,3 +411,71 @@ test('agent secrets are encrypted at rest and rotation replaces the previous sec
         ->and($newStoredSecret)->not->toBe($newSecret)
         ->and(\PteroRelay\Models\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($newSecret);
 });
+
+test('agent creation rejects missing and invalid names without creating records', function (): void {
+    $before = DB::table('ext_pterorelay_agents')->count();
+    $user = User::factory()->create(['root_admin' => true]);
+
+    foreach ([[], ['name' => null], ['name' => ''], ['name' => str_repeat('a', 81)], ['name' => ['invalid']]] as $payload) {
+        $this->actingAs($user)
+            ->postJson('/api/admin/extensions/pterorelay-discord/agents', $payload)
+            ->assertUnprocessable();
+    }
+
+    expect(DB::table('ext_pterorelay_agents')->count())->toBe($before);
+});
+
+test('secret rotation returns not found for an unknown agent', function (): void {
+    $unknownId = (string) \\Illuminate\\Support\\Str::uuid();
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/agents/'.$unknownId.'/rotate-secret')
+        ->assertNotFound();
+});
+
+test('agent deletion returns not found for an unknown agent', function (): void {
+    $unknownId = (string) \\Illuminate\\Support\\Str::uuid();
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->deleteJson('/api/admin/extensions/pterorelay-discord/agents/'.$unknownId)
+        ->assertNotFound();
+});
+
+test('guild updates persist channels belonging to the selected Discord server', function (): void {
+    $agent = Support::agent();
+    $guildId = Support::guild($agent, '444444444444444444');
+    $channels = [
+        [
+            'guild_id' => $guildId,
+            'discord_id' => '555555555555555555',
+            'name' => 'Integration',
+            'position' => 0,
+            'can_send' => true,
+            'can_webhook' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ],
+        [
+            'guild_id' => $guildId,
+            'discord_id' => '666666666666666666',
+            'name' => 'Notifications',
+            'position' => 1,
+            'can_send' => true,
+            'can_webhook' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ],
+    ];
+    DB::table('ext_pterorelay_discord_channels')->insert($channels);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->putJson('/api/admin/extensions/pterorelay-discord/guilds/'.$guildId, [
+            'integration_channel_id' => '555555555555555555',
+            'notification_channel_id' => '666666666666666666',
+        ])
+        ->assertNoContent();
+
+    expect(DB::table('ext_pterorelay_guilds')->where('id', $guildId)->first())
+        ->integration_channel_id->toBe('555555555555555555')
+        ->notification_channel_id->toBe('666666666666666666');
+});
