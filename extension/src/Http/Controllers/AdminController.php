@@ -135,15 +135,26 @@ final class AdminController
         abort_if($response->status() === 401, 422, 'Discord rejected this token. Copy it again from the Developer Portal (Bot → Reset Token).');
         abort_unless($response->successful(), 502, 'Discord returned an unexpected error.');
         $application = $response->json();
+        $applicationId = is_array($application) ? ($application['id'] ?? null) : null;
+        $applicationName = is_array($application) ? ($application['name'] ?? null) : null;
+        abort_unless(
+            is_string($applicationId)
+            && preg_match('/^\\d{17,20}$/D', $applicationId) === 1
+            && is_string($applicationName)
+            && trim($applicationName) !== '',
+            502,
+            'Discord returned invalid application metadata.',
+        );
         $flags = (int) ($application['flags'] ?? 0);
+        $botName = data_get($application, 'bot.username');
 
         return new JsonResponse([
-            'application_id' => (string) ($application['id'] ?? ''),
-            'name' => (string) ($application['name'] ?? ''),
-            'bot_name' => (string) ($application['bot']['username'] ?? ''),
+            'application_id' => $applicationId,
+            'name' => $applicationName,
+            'bot_name' => is_string($botName) ? $botName : '',
             // GATEWAY_MESSAGE_CONTENT (1 << 19) or GATEWAY_MESSAGE_CONTENT_LIMITED (1 << 18).
             'message_content' => ($flags & (1 << 19)) !== 0 || ($flags & (1 << 18)) !== 0,
-            'invite_url' => self::inviteUrl((string) ($application['id'] ?? '')),
+            'invite_url' => self::inviteUrl($applicationId),
         ]);
     }
 
