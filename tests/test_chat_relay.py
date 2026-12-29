@@ -302,6 +302,24 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(kinds, {("setup", "uuid-1"), ("console", "uuid-2"), ("channel", "uuid-2")})
         self.assertEqual([p["since"] for p in first["problems"]], [p["since"] for p in second["problems"]])
 
+    def test_event_output_failures_are_exposed_as_server_scoped_diagnostics(self):
+        with (
+            patch.object(m_state, "AGENT_BINDINGS", {}),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"srv-1": "uuid-1"}),
+            patch.object(m_console, "CONSOLE_RELAY_PROBLEMS", {}),
+            patch.object(m_chat, "CHAT_OUT_PROBLEMS", {}),
+            patch.object(m_chat, "EVENT_OUTPUT_PROBLEMS", {("srv-1", "join"): "Event join: Discord delivery failed"}),
+            patch.object(m_chat, "PROBLEM_SINCE", {}),
+        ):
+            first = m_heartbeat.collect_diagnostics()
+            second = m_heartbeat.collect_diagnostics()
+
+        problem = next(item for item in first["problems"] if item["kind"] == "event_output")
+        self.assertEqual(problem["server"], "uuid-1")
+        self.assertEqual(problem["key"], "event_output:join")
+        self.assertEqual(problem["message"], "Event join: Discord delivery failed")
+        self.assertEqual(problem["since"], second["problems"][0]["since"])
+
     def test_bot_info_reports_identity_and_intent(self):
         info = m_heartbeat.bot_info()
         self.assertIn("message_content", info)
