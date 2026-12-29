@@ -825,7 +825,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setSaving(true);
         try {
             const outputStyles = adapter
-                ? canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors)
+                ? canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors, Boolean(binding.chat_in_options))
                 : eventStyles;
             await http.put(`${base}/${binding.id}/integration`, {
                 game_adapter: adapterId || null,
