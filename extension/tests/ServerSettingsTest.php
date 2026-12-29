@@ -225,7 +225,19 @@ test('canonical embed output requires an embed object for built-in and custom ev
     foreach ([
         ['events' => ['join' => ['output' => ['format' => 'embed', 'sender' => ['mode' => 'bot']]]]],
         ['in' => ['custom_triggers' => [[
-            'id' => 'missing-embed', 'pattern' => '^JOIN (?P<player>.+)
+            'id' => 'missing-embed',
+            'pattern' => '^JOIN (?P<player>.+)$',
+            'output' => ['format' => 'embed', 'sender' => ['mode' => 'bot']],
+        ]]]],
+    ] as $adapterConfig) {
+        $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+            'chat_enabled' => false,
+            'adapter_config' => $adapterConfig,
+        ]))->assertUnprocessable();
+    }
+});
+
+test('canonical chat and custom trigger outputs are accepted and persisted', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
     $chatOutput = [
