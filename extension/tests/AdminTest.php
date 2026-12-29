@@ -37,7 +37,7 @@ test('the admin overview reports current PteroRelay dashboard data', function ()
     expect($response->json())->not->toHaveKey('php');
 });
 
-test('the admin overview includes recent diagnostic history for each agent', function (): void {
+test('diagnostic history is filterable and paginated across agents', function (): void {
     $agent = Support::agent();
     $now = now();
     DB::table('ext_pterorelay_diagnostic_events')->insert([
@@ -54,12 +54,11 @@ test('the admin overview includes recent diagnostic history for each agent', fun
     ]);
 
     $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
-        ->getJson('/api/admin/extensions/pterorelay-discord/overview')
-        ->assertOk();
-
-    $history = collect($response->json('agents'))->firstWhere('public_id', $agent->public_id)['diagnostic_history'];
-    expect($history)->toHaveCount(1)
-        ->and($history[0]['kind'])->toBe('event_output')
-        ->and($history[0]['severity'])->toBe('error')
-        ->and($history[0]['resolved_at'])->not->toBeNull();
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?per_page=10&status=resolved&severity=error&kind=event_output')
+        ->assertOk()
+        ->assertJsonPath('total', 1)
+        ->assertJsonPath('current_page', 1)
+        ->assertJsonPath('data.0.agent.public_id', $agent->public_id)
+        ->assertJsonPath('data.0.event.kind', 'event_output')
+        ->assertJsonPath('data.0.event.severity', 'error');
 });
