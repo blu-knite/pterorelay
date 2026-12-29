@@ -111,6 +111,7 @@ test('the heartbeat syncs guilds and channels and skips guilds of other agents',
 test('heartbeat diagnostics are persisted and cleared when an agent reports recovery', function (): void {
     $problem = [
         'kind' => 'event_output',
+        'severity' => 'error',
         'server' => $this->server->uuid,
         'guild' => null,
         'message' => 'Event output exceeds the Discord embed description maximum 4096.',
