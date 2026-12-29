@@ -360,7 +360,7 @@ test('the heartbeat prunes audit entries older than 90 days', function (): void 
 });
 
 test('the heartbeat prunes only resolved diagnostic history older than 90 days', function (): void {
-    $insert = function (string $kind, ?\\DateTimeInterface $resolvedAt): int {
+    $insert = function (string $kind, ?\DateTimeInterface $resolvedAt): int {
         $seen = now()->subDays(100);
         return (int) DB::table('ext_pterorelay_diagnostic_events')->insertGetId([
             'agent_id' => $this->agent->id,
@@ -378,7 +378,7 @@ test('the heartbeat prunes only resolved diagnostic history older than 90 days',
     $oldResolved = $insert('old-resolved', now()->subDays(91));
     $recentResolved = $insert('recent-resolved', now()->subDays(89));
     $oldActive = $insert('old-active', null);
-    \\Illuminate\\Support\\Facades\\Cache::forget('pterorelay:diagnostic-prune');
+    \Illuminate\Support\Facades\Cache::forget('pterorelay:diagnostic-prune');
 
     agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
         'diagnostics' => ['problems' => []],
