@@ -76,3 +76,47 @@ test('diagnostic history is filterable and paginated across agents', function ()
         ->assertJsonPath('data.0.event.kind', 'event_output')
         ->assertJsonPath('data.0.event.severity', 'error');
 });
+
+test('diagnostic history pagination returns stable page metadata and rows', function (): void {
+    $agent = Support::agent();
+    $now = now();
+    $events = [];
+
+    for ($index = 1; $index <= 11; $index++) {
+        $seenAt = $now->copy()->subMinutes($index);
+        $events[] = [
+            'agent_id' => $agent->id,
+            'fingerprint' => hash('sha256', 'pagination-'.$index),
+            'kind' => 'event_output',
+            'severity' => 'error',
+            'server_uuid' => null,
+            'guild_id' => null,
+            'message' => 'Diagnostic event '.$index,
+            'first_seen_at' => $seenAt,
+            'last_seen_at' => $seenAt,
+            'resolved_at' => null,
+        ];
+    }
+
+    DB::table('ext_pterorelay_diagnostic_events')->insert($events);
+
+    $user = User::factory()->create(['root_admin' => true]);
+    $firstPage = $this->actingAs($user)
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?per_page=10')
+        ->assertOk()
+        ->assertJsonPath('total', 11)
+        ->assertJsonPath('current_page', 1)
+        ->assertJsonPath('last_page', 2)
+        ->assertJsonPath('per_page', 10);
+
+    expect($firstPage->json('data'))->toHaveCount(10);
+
+    $secondPage = $this->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?per_page=10&page=2')
+        ->assertOk()
+        ->assertJsonPath('total', 11)
+        ->assertJsonPath('current_page', 2)
+        ->assertJsonPath('last_page', 2);
+
+    expect($secondPage->json('data'))->toHaveCount(1)
+        ->and($secondPage->json('data.0.event.message'))->toBe('Diagnostic event 11');
+});
