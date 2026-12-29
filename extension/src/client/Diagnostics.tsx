@@ -8,7 +8,7 @@ export type Bot = {
 export type Problem = { kind: string; severity?: 'warning' | 'error'; server: string | null; guild: string | null; message: string; since: string | null };
 export type DiagnosticHistory = { id: number; kind: string; severity: 'warning' | 'error'; server: string | null; guild: string | null; message: string; first_seen_at: string; last_seen_at: string; resolved_at: string | null };
 type DiagnosticHistoryRow = { agent: { public_id: string; name: string }; event: DiagnosticHistory };
-type DiagnosticHistoryPage = { data: DiagnosticHistoryRow[]; current_page: number; last_page: number; per_page: number; total: number };
+type DiagnosticHistoryPage = { data: DiagnosticHistoryRow[]; kinds: string[]; current_page: number; last_page: number; per_page: number; total: number };
 export type AgentInfo = {
     public_id: string; name: string; version: string | null; last_seen_at: string | null; server_uuid: string | null;
     bot: Bot | null; diagnostics: { problems?: Problem[]; relayed?: number; live?: number; websocket?: number } | null;
@@ -141,7 +141,7 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                 </label>
                 <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Type
                     <select className={control} value={historyKind} onChange={(event) => { setHistoryKind(event.target.value); setHistoryPage(1); }}>
-                        <option value="all">All types</option>{[...new Set(overview.agents.flatMap((agent) => (agent.diagnostics?.problems ?? []).map((problem) => problem.kind)))].sort().map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
+                        <option value="all">All types</option>{(historyResult?.kinds ?? []).map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}
                     </select>
                 </label>
                 <label className="prelay:grid prelay:gap-1 prelay:text-xs prelay:text-muted-foreground">Severity
