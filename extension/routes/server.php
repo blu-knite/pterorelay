@@ -286,6 +286,32 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         );
     }
 
+    // Keep the panel API aligned with the canonical JSON schema: embed output must
+    // contain an embed object, while plain output must not retain stale embed data.
+    $canonicalOutputs = [];
+    foreach ($data['adapter_config']['events'] ?? [] as $event) {
+        if (isset($event['output']) && is_array($event['output'])) {
+            $canonicalOutputs[] = $event['output'];
+        }
+    }
+    foreach ($data['adapter_config']['in']['custom_triggers'] ?? [] as $trigger) {
+        if (isset($trigger['output']) && is_array($trigger['output'])) {
+            $canonicalOutputs[] = $trigger['output'];
+        }
+    }
+    foreach ($canonicalOutputs as $output) {
+        abort_if(
+            ($output['format'] ?? null) === 'embed' && !is_array($output['embed'] ?? null),
+            422,
+            'Embed output requires an embed configuration.',
+        );
+        abort_if(
+            ($output['format'] ?? null) === 'plain' && array_key_exists('embed', $output),
+            422,
+            'Plain output cannot contain embed configuration.',
+        );
+    }
+
     $catalog = collect((array) ($decode($binding->adapters) ?? []));
     abort_if(
         $data['game_adapter'] !== null && $catalog->isNotEmpty() && !$catalog->contains('id', $data['game_adapter']),
