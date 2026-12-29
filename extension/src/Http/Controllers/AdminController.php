@@ -39,17 +39,80 @@ final class AdminController
                     'public_id' => $agent->public_id, 'name' => $agent->name, 'version' => $agent->version,
                     'last_seen_at' => $agent->last_seen_at?->toAtomString(), 'server_uuid' => $agent->server_uuid,
                     'bot' => $decode($agent->bot), 'diagnostics' => $decode($agent->diagnostics),
-                    'diagnostic_history' => DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $agent->id)
-                        ->orderByDesc('first_seen_at')->limit(50)->get([
-                            'kind', 'severity', 'server_uuid as server', 'guild_id as guild', 'message',
-                            'first_seen_at', 'last_seen_at', 'resolved_at',
-                        ]),
                 ]),
             'guilds' => DB::table('ext_pterorelay_guilds')->get()->map(function (object $guild): object {
                 $guild->channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $guild->id)->orderBy('position')
                     ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
                 return $guild;
             }),
+        ]);
+    }
+
+    public function diagnosticHistory(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:10', 'max:100'],
+            'agent' => ['sometimes', 'string', 'max:36'],
+            'status' => ['sometimes', 'in:all,active,resolved'],
+            'severity' => ['sometimes', 'in:all,error,warning'],
+            'kind' => ['sometimes', 'string', 'max:40'],
+            'search' => ['sometimes', 'string', 'max:100'],
+        ]);
+
+        $query = DB::table('ext_pterorelay_diagnostic_events as events')
+            ->join('ext_pterorelay_agents as agents', 'agents.id', '=', 'events.agent_id')
+            ->select([
+                'events.id', 'events.kind', 'events.severity', 'events.server_uuid as server',
+                'events.guild_id as guild', 'events.message', 'events.first_seen_at',
+                'events.last_seen_at', 'events.resolved_at',
+                'agents.public_id as agent_public_id', 'agents.name as agent_name',
+            ]);
+
+        if (!empty($filters['agent'])) {
+            $query->where('agents.public_id', $filters['agent']);
+        }
+        if (($filters['status'] ?? 'all') === 'active') {
+            $query->whereNull('events.resolved_at');
+        } elseif (($filters['status'] ?? 'all') === 'resolved') {
+            $query->whereNotNull('events.resolved_at');
+        }
+        if (($filters['severity'] ?? 'all') !== 'all') {
+            $query->where('events.severity', $filters['severity']);
+        }
+        if (!empty($filters['kind'])) {
+            $query->where('events.kind', $filters['kind']);
+        }
+        if (!empty($filters['search'])) {
+            $search = '%'.addcslashes($filters['search'], '%_\\\\').'%';
+            $query->where(function ($where) use ($search): void {
+                $where->where('agents.name', 'like', $search)
+                    ->orWhere('events.kind', 'like', $search)
+                    ->orWhere('events.message', 'like', $search)
+                    ->orWhere('events.server_uuid', 'like', $search)
+                    ->orWhere('events.guild_id', 'like', $search);
+            });
+        }
+
+        $page = $query->orderByDesc('events.first_seen_at')->orderByDesc('events.id')
+            ->paginate((int) ($filters['per_page'] ?? 25));
+
+        $items = collect($page->items())->map(static fn (object $event): array => [
+            'agent' => ['public_id' => $event->agent_public_id, 'name' => $event->agent_name],
+            'event' => [
+                'id' => $event->id, 'kind' => $event->kind, 'severity' => $event->severity,
+                'server' => $event->server, 'guild' => $event->guild, 'message' => $event->message,
+                'first_seen_at' => $event->first_seen_at, 'last_seen_at' => $event->last_seen_at,
+                'resolved_at' => $event->resolved_at,
+            ],
+        ]);
+
+        return new JsonResponse([
+            'data' => $items,
+            'current_page' => $page->currentPage(),
+            'last_page' => $page->lastPage(),
+            'per_page' => $page->perPage(),
+            'total' => $page->total(),
         ]);
     }
 
