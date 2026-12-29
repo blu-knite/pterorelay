@@ -331,14 +331,18 @@ async def _deliver_canonical_output(
     try:
         if embed is not None:
             if webhook:
-                await CHAT_RELAY.post_embed(channel, embed, text=content, username=username, avatar_url=avatar)
+                await CHAT_RELAY.post_embed(
+                    channel, embed, text=content, username=username, avatar_url=avatar, content_limit=2000,
+                )
             else:
-                await CHAT_RELAY.post_bot(channel, text=content, embed=embed)
+                await CHAT_RELAY.post_bot(channel, text=content, embed=embed, content_limit=2000)
         elif content:
             if webhook:
-                await CHAT_RELAY.post_plain(channel, content, username=username, avatar_url=avatar)
+                await CHAT_RELAY.post_plain(
+                    channel, content, username=username, avatar_url=avatar, content_limit=2000,
+                )
             else:
-                await CHAT_RELAY.post_bot(channel, text=content)
+                await CHAT_RELAY.post_bot(channel, text=content, content_limit=2000)
     except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError) as exc:
         detail = f"Discord delivery failed ({type(exc).__name__}): {exc}"
         EVENT_OUTPUT_PROBLEMS[problem_key] = f"Event {event_id}: {detail}"[:300]
