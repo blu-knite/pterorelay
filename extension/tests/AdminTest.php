@@ -225,7 +225,7 @@ test('diagnostic history returns no records for an unknown agent identifier', fu
         'resolved_at' => null,
     ]);
 
-    $unknownAgentId = (string) \\Illuminate\\Support\\Str::uuid();
+    $unknownAgentId = (string) \Illuminate\Support\Str::uuid();
 
     $this->actingAs(User::factory()->create(['root_admin' => true]))
         ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?agent='.$unknownAgentId)
