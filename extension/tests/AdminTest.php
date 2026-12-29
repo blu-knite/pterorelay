@@ -328,3 +328,86 @@ test('Discord token validation returns application metadata without exposing or 
         && $request->hasHeader('Authorization', 'Bot '.$token)
     );
 });
+
+
+test('Discord token validation converts rejected credentials into a safe validation error', function (): void {
+    Http::fake([
+        'discord.com/api/v10/applications/@me' => Http::response(['message' => '401: Unauthorized'], 401),
+    ]);
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => 'syntactically-valid-token'])
+        ->assertUnprocessable();
+
+    expect($response->getContent())
+        ->not->toContain('syntactically-valid-token')
+        ->not->toContain('401: Unauthorized');
+});
+
+test('Discord token validation hides upstream service failures', function (): void {
+    Http::fake([
+        'discord.com/api/v10/applications/@me' => Http::response(['message' => 'upstream internal detail'], 503),
+    ]);
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => 'syntactically-valid-token'])
+        ->assertStatus(502);
+
+    expect($response->getContent())
+        ->not->toContain('syntactically-valid-token')
+        ->not->toContain('upstream internal detail');
+});
+
+test('guild updates reject channels belonging to a different Discord server', function (): void {
+    $agent = Support::agent();
+    $guildId = Support::guild($agent, '111111111111111111');
+    $otherGuildId = Support::guild(Support::agent(), '222222222222222222');
+
+    DB::table('ext_pterorelay_discord_channels')->insert([
+        'guild_id' => $otherGuildId,
+        'discord_id' => '333333333333333333',
+        'name' => 'Foreign channel',
+        'position' => 0,
+        'can_send' => true,
+        'can_webhook' => false,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->putJson('/api/admin/extensions/pterorelay-discord/guilds/'.$guildId, [
+            'integration_channel_id' => '333333333333333333',
+            'notification_channel_id' => null,
+        ])
+        ->assertUnprocessable();
+
+    expect(DB::table('ext_pterorelay_guilds')->where('id', $guildId)->value('integration_channel_id'))
+        ->toBeNull();
+});
+
+test('agent secrets are encrypted at rest and rotation replaces the previous secret', function (): void {
+    $user = User::factory()->create(['root_admin' => true]);
+
+    $created = $this->actingAs($user)
+        ->postJson('/api/admin/extensions/pterorelay-discord/agents', ['name' => 'Managed agent'])
+        ->assertCreated()
+        ->assertJsonStructure(['agent_id', 'secret']);
+
+    $agentId = $created->json('agent_id');
+    $initialSecret = $created->json('secret');
+    $storedSecret = DB::table('ext_pterorelay_agents')->where('public_id', $agentId)->value('secret');
+
+    expect($storedSecret)->not->toBe($initialSecret)
+        ->and(\\PteroRelay\\Models\\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($initialSecret);
+
+    $rotated = $this->postJson('/api/admin/extensions/pterorelay-discord/agents/'.$agentId.'/rotate-secret')
+        ->assertOk()
+        ->assertJsonPath('agent_id', $agentId);
+
+    $newSecret = $rotated->json('secret');
+    $newStoredSecret = DB::table('ext_pterorelay_agents')->where('public_id', $agentId)->value('secret');
+
+    expect($newSecret)->not->toBe($initialSecret)
+        ->and($newStoredSecret)->not->toBe($newSecret)
+        ->and(\\PteroRelay\\Models\\Agent::query()->where('public_id', $agentId)->firstOrFail()->secret)->toBe($newSecret);
+});
