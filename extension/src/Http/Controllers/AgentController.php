@@ -21,6 +21,7 @@ use Throwable;
 final readonly class AgentController
 {
     public const AUDIT_RETENTION_DAYS = 90;
+    public const DIAGNOSTIC_RETENTION_DAYS = 90;
 
     public function __construct(private RateLimiter $limiter) {}
 
@@ -149,6 +150,10 @@ final readonly class AgentController
         // Audit entries hold Discord user IDs; keep 90 days. At most once an hour, whichever agent comes first.
         if (Cache::add('pterorelay:audit-prune', true, now()->addHour())) {
             DB::table('ext_pterorelay_audit_logs')->where('created_at', '<', now()->subDays(self::AUDIT_RETENTION_DAYS))->limit(10_000)->delete();
+        }
+        if (Cache::add('pterorelay:diagnostic-prune', true, now()->addHour())) {
+            DB::table('ext_pterorelay_diagnostic_events')->whereNotNull('resolved_at')
+                ->where('resolved_at', '<', now()->subDays(self::DIAGNOSTIC_RETENTION_DAYS))->limit(10_000)->delete();
         }
 
         return new JsonResponse(['ok' => true, 'server_time' => now()->toAtomString()]);
