@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { http, httpErrorToHuman, toast } from '@pterodactyl/sdk';
+import { http, httpErrorToHuman } from '@pterodactyl/sdk';
 
 export type Bot = {
     id: string | null; name: string | null; application_id: string | null;
