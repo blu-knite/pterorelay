@@ -72,6 +72,7 @@ final readonly class AgentController
             'diagnostics.live' => ['nullable', 'integer', 'min:0'],
             'diagnostics.problems' => ['nullable', 'array', 'max:100'],
             'diagnostics.problems.*.kind' => ['required', 'string', 'max:40'],
+            'diagnostics.problems.*.key' => ['sometimes', 'string', 'max:120'],
             'diagnostics.problems.*.severity' => ['sometimes', 'string', 'in:warning,error'],
             'diagnostics.problems.*.server' => ['nullable', 'string', 'max:36'],
             'diagnostics.problems.*.guild' => ['nullable', 'string', 'regex:/^\d{1,20}$/'],
@@ -523,7 +524,12 @@ final readonly class AgentController
                 'guild_id' => $problem['guild'] ?? null,
                 'message' => (string) $problem['message'],
             ];
-            $fingerprint = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            // A keyed diagnostic keeps its identity when its explanatory message changes.
+            // Unkeyed older agents retain the original message-based fingerprint behavior.
+            $fingerprintData = isset($problem['key']) && $problem['key'] !== ''
+                ? ['key' => (string) $problem['key'], ...array_diff_key($identity, ['message' => true])]
+                : $identity;
+            $fingerprint = hash('sha256', json_encode($fingerprintData, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
             $current[$fingerprint] = $identity;
         }
 
@@ -539,7 +545,10 @@ final readonly class AgentController
                     continue;
                 }
 
-                DB::table('ext_pterorelay_diagnostic_events')->where('id', $event->id)->update(['last_seen_at' => $now]);
+                DB::table('ext_pterorelay_diagnostic_events')->where('id', $event->id)->update([
+                    'last_seen_at' => $now,
+                    'message' => $current[$fingerprint]['message'],
+                ]);
                 unset($current[$fingerprint]);
             }
 
