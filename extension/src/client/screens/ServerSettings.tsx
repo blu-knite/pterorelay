@@ -20,6 +20,8 @@ type AdapterEvent = {
     id: string; enabled?: boolean; embed: boolean; message?: string | null;
     embed_style?: EventStyle | null;
     webhook?: { name?: string; icon?: string } | null;
+    /** Canonical preset output; legacy fields above remain for older agent bundles. */
+    output?: EventOutput;
 };
 type Adapter = { id: string; name: string; notes?: string; status?: PresetStatus | null; capabilities: string[]; defaults: AdapterConfig; events?: AdapterEvent[] };
 const STATUS_TEXT: Record<PresetStatus, string> = {
@@ -462,6 +464,7 @@ function advancedFrom(defaults: AdapterConfig, overrides: AdapterConfig | null):
 /** Only the fields that differ from the preset are stored as overrides. */
 function effectiveOutput(event: AdapterEvent, style: EventStyle, legacySender?: EventSender): EventOutput {
     if (style.output) return style.output;
+    if (event.output) return event.output;
     const mode = legacySender?.mode ?? (event.webhook ? 'webhook' : 'bot');
     const output: EventOutput = {
         format: event.embed ? 'embed' : 'plain',
@@ -491,8 +494,9 @@ function effectiveStyle(event: AdapterEvent, overrides: Record<string, EventStyl
 }
 
 /** Convert the pre-canonical Game → Discord settings into the shared event output contract. */
-function effectiveChatOutput(chatIn: ChatInOptions, config: AdapterConfig | null, style: EventStyle, avatarUrl?: string | null): EventOutput {
+function effectiveChatOutput(event: AdapterEvent, chatIn: ChatInOptions, config: AdapterConfig | null, style: EventStyle, avatarUrl?: string | null, hasLegacyChatOverride = false): EventOutput {
     if (style.output) return style.output;
+    if (event.output && !hasLegacyChatOverride) return event.output;
     const template = chatIn.template || '{message}';
     const sender: NonNullable<EventOutput['sender']> = chatIn.sender === 'bot'
         ? { mode: 'bot' }
@@ -529,7 +533,7 @@ function canonicalEventStyles(
         if (style.output) continue;
         const senderKey = event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id;
         const output = event.id === 'chat'
-            ? effectiveChatOutput(chatIn, config, style, config?.avatar_url ?? adapter.defaults.avatar_url)
+            ? effectiveChatOutput(event, chatIn, config, style, config?.avatar_url ?? adapter.defaults.avatar_url, Boolean(config && Object.prototype.hasOwnProperty.call(config, 'chat_in_options')))
             : effectiveOutput(event, style, senders[event.id] ?? senders[senderKey]);
         const colorKey = BUILTIN_COLOR[event.id];
         if (event.id !== 'chat' && output.format === 'embed' && colorKey) {
