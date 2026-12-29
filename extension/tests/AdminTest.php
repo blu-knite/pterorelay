@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Pterodactyl\Tests\Pest\Integration\PteroRelay\AdminTest;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Pterodactyl\Models\User;
 use Pterodactyl\Tests\Integration\IntegrationTestCase;
 use Pterodactyl\Tests\Integration\PteroRelay\Support;
@@ -285,4 +287,44 @@ test('every admin API endpoint requires an authenticated root administrator', fu
     foreach ($endpoints as [$method, $uri]) {
         $this->json($method, $uri)->assertForbidden();
     }
+});
+
+
+test('Discord token validation rejects malformed tokens without contacting Discord', function (): void {
+    Http::fake();
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', [
+            'token' => 'invalid token with spaces',
+        ])
+        ->assertUnprocessable();
+
+    Http::assertNothingSent();
+});
+
+test('Discord token validation returns application metadata without exposing or storing the token', function (): void {
+    $token = 'test.discord.bot-token_123';
+    Http::fake([
+        'discord.com/api/v10/applications/@me' => Http::response([
+            'id' => '123456789012345678',
+            'name' => 'PteroRelay Test',
+            'flags' => 1 << 19,
+            'bot' => ['username' => 'PteroRelayBot'],
+        ], 200),
+    ]);
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->postJson('/api/admin/extensions/pterorelay-discord/discord/validate-token', ['token' => $token])
+        ->assertOk()
+        ->assertJsonPath('application_id', '123456789012345678')
+        ->assertJsonPath('name', 'PteroRelay Test')
+        ->assertJsonPath('bot_name', 'PteroRelayBot')
+        ->assertJsonPath('message_content', true);
+
+    expect($response->getContent())->not->toContain($token);
+
+    Http::assertSent(fn (ClientRequest $request): bool =>
+        $request->url() === 'https://discord.com/api/v10/applications/@me'
+        && $request->hasHeader('Authorization', 'Bot '.$token)
+    );
 });
