@@ -526,6 +526,7 @@ function canonicalEventStyles(
     config: AdapterConfig | null,
     senders: Record<string, EventSender>,
     colors: Record<EventKey, string>,
+    hasLegacyChatOverride: boolean,
 ): Record<string, EventStyle> {
     const result = { ...overrides };
     for (const event of adapter.events ?? []) {
@@ -533,7 +534,7 @@ function canonicalEventStyles(
         if (style.output) continue;
         const senderKey = event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id;
         const output = event.id === 'chat'
-            ? effectiveChatOutput(event, chatIn, config, style, config?.avatar_url ?? adapter.defaults.avatar_url, Boolean(config && Object.prototype.hasOwnProperty.call(config, 'chat_in_options')))
+            ? effectiveChatOutput(event, chatIn, config, style, config?.avatar_url ?? adapter.defaults.avatar_url, hasLegacyChatOverride)
             : effectiveOutput(event, style, senders[event.id] ?? senders[senderKey]);
         const colorKey = BUILTIN_COLOR[event.id];
         if (event.id !== 'chat' && output.format === 'embed' && colorKey) {
@@ -771,7 +772,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     };
     const exportSetup = async () => {
         if (!adapter) return;
-        const outputStyles = canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors);
+        const outputStyles = canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors, Boolean(binding.chat_in_options));
         const setup: ExportedSetup = {
             format: 'pterorelay-game', version: 1, game: adapter.id,
             overrides: withEventStyles(overridesFrom(adapter.defaults, form), outputStyles, chatPattern),
@@ -904,7 +905,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         style={effectiveStyle(event, eventStyles)}
                         output={event.id === 'chat'
-                            ? effectiveChatOutput(chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url)
+                            ? effectiveChatOutput(event, chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url, Boolean(binding.chat_in_options))
                             : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id] ?? eventSenders[event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id])}
                         onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
                         overridden={event.id in eventStyles}
