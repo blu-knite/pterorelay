@@ -5,9 +5,11 @@ export type Bot = {
     message_content: boolean | null; guild_count: number | null; latency_ms: number | null;
 };
 export type Problem = { kind: string; severity?: 'warning' | 'error'; server: string | null; guild: string | null; message: string; since: string | null };
+export type DiagnosticHistory = { kind: string; severity: 'warning' | 'error'; server: string | null; guild: string | null; message: string; first_seen_at: string; last_seen_at: string; resolved_at: string | null };
 export type AgentInfo = {
     public_id: string; name: string; version: string | null; last_seen_at: string | null; server_uuid: string | null;
     bot: Bot | null; diagnostics: { problems?: Problem[]; relayed?: number; live?: number; websocket?: number } | null;
+    diagnostic_history?: DiagnosticHistory[];
 };
 type GuildInfo = { id: number; name: string; integration_channel_id: string | null; notification_channel_id: string | null; channels: { discord_id: string; name: string; can_send: boolean; can_webhook: boolean }[] };
 export type OverviewInfo = {
@@ -93,5 +95,25 @@ export function Diagnostics({ overview }: { overview: OverviewInfo }) {
                     </li>;
                 })}</ul>
             </section>)}</div>}
+        {overview.agents.some((agent) => (agent.diagnostic_history?.length ?? 0) > 0) && <section className="prelay:grid prelay:gap-3">
+            <h3 className="prelay:text-sm prelay:font-semibold">Recent diagnostic history</h3>
+            {overview.agents.filter((agent) => (agent.diagnostic_history?.length ?? 0) > 0).map((agent) => <div key={agent.public_id} className="prelay:grid prelay:gap-2">
+                <h4 className="prelay:text-sm prelay:font-medium">{agent.name}</h4>
+                <ul className="prelay:grid prelay:gap-2 prelay:text-sm">{agent.diagnostic_history!.map((event) => {
+                    const target = server(event.server);
+                    return <li key={`${event.kind}-${event.server ?? 'global'}-${event.first_seen_at}-${event.message}`} className="prelay:rounded prelay:border prelay:border-border prelay:p-3">
+                        <div className="prelay:flex prelay:flex-wrap prelay:items-center prelay:gap-2">
+                            <span className={`prelay:rounded prelay:px-2 prelay:py-0.5 prelay:text-xs ${event.severity === 'error' ? 'prelay:bg-destructive/10 prelay:text-destructive' : 'prelay:bg-muted prelay:text-muted-foreground'}`}>{event.severity.toUpperCase()}</span>
+                            <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{event.kind.replaceAll('_', ' ')}</span>
+                            <span className="prelay:font-medium">{target ? <a className={link} href={`/server/${target.identifier}/discord`}>{target.name}</a> : event.server ?? 'Agent-wide'}</span>
+                            <span className="prelay:rounded prelay:bg-muted prelay:px-2 prelay:py-0.5 prelay:text-xs">{event.resolved_at ? 'Resolved' : 'Active'}</span>
+                            {event.guild && <span className="prelay:text-xs prelay:text-muted-foreground">Guild {event.guild}</span>}
+                        </div>
+                        <p className="prelay:mt-1">{event.message}</p>
+                        <p className="prelay:mt-1 prelay:text-xs prelay:text-muted-foreground">First seen {new Date(event.first_seen_at).toLocaleString()} · Last seen {new Date(event.last_seen_at).toLocaleString()}{event.resolved_at ? ` · Resolved ${new Date(event.resolved_at).toLocaleString()}` : ''}</p>
+                    </li>;
+                })}</ul>
+            </div>)}
+        </section>}
     </section>;
 }
