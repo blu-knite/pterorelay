@@ -192,3 +192,76 @@ test('diagnostic history uses event id as a deterministic timestamp tie breaker'
         ->assertJsonPath('data.0.event.message', 'Second inserted')
         ->assertJsonPath('data.1.event.message', 'First inserted');
 });
+
+test('diagnostic history requires an authenticated root administrator', function (): void {
+    $this->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history')
+        ->assertUnauthorized();
+
+    $this->actingAs(User::factory()->create(['root_admin' => false]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history')
+        ->assertForbidden();
+});
+
+test('diagnostic history rejects malformed agent identifiers', function (): void {
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?agent=not-a-uuid')
+        ->assertUnprocessable();
+});
+
+test('diagnostic history returns no records for an unknown agent identifier', function (): void {
+    $agent = Support::agent();
+    $now = now();
+
+    DB::table('ext_pterorelay_diagnostic_events')->insert([
+        'agent_id' => $agent->id,
+        'fingerprint' => hash('sha256', 'unknown-agent-filter'),
+        'kind' => 'event_output',
+        'severity' => 'error',
+        'server_uuid' => null,
+        'guild_id' => null,
+        'message' => 'Must not leak into an unrelated agent query.',
+        'first_seen_at' => $now,
+        'last_seen_at' => $now,
+        'resolved_at' => null,
+    ]);
+
+    $unknownAgentId = (string) \\Illuminate\\Support\\Str::uuid();
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?agent='.$unknownAgentId)
+        ->assertOk()
+        ->assertJsonPath('total', 0)
+        ->assertJsonCount(0, 'data');
+});
+
+test('diagnostic history agent filter never returns another agents events', function (): void {
+    $firstAgent = Support::agent();
+    $secondAgent = Support::agent();
+    $now = now();
+
+    foreach ([[$firstAgent, 'first-agent-private-event'], [$secondAgent, 'second-agent-private-event']] as [$agent, $message]) {
+        DB::table('ext_pterorelay_diagnostic_events')->insert([
+            'agent_id' => $agent->id,
+            'fingerprint' => hash('sha256', $message),
+            'kind' => 'event_output',
+            'severity' => 'error',
+            'server_uuid' => null,
+            'guild_id' => null,
+            'message' => $message,
+            'first_seen_at' => $now,
+            'last_seen_at' => $now,
+            'resolved_at' => null,
+        ]);
+    }
+
+    $response = $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?agent='.$firstAgent->public_id)
+        ->assertOk()
+        ->assertJsonPath('total', 1)
+        ->assertJsonPath('data.0.agent.public_id', $firstAgent->public_id)
+        ->assertJsonPath('data.0.event.message', 'first-agent-private-event');
+
+    expect(json_encode($response->json(), JSON_THROW_ON_ERROR))
+        ->not->toContain('second-agent-private-event')
+        ->not->toContain($secondAgent->public_id);
+});
