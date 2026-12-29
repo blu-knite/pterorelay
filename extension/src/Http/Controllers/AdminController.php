@@ -32,11 +32,16 @@ final class AdminController
             'invite_permissions' => self::INVITE_PERMISSIONS,
             'relayed_servers' => DB::table('ext_pterorelay_server_guild')->where('enabled', true)->where('chat_enabled', true)->count(),
             'linked_servers' => DB::table('ext_pterorelay_server_guild')->where('enabled', true)->count(),
-            'agents' => Agent::query()->get(['public_id', 'name', 'version', 'last_seen_at', 'server_uuid', 'bot', 'diagnostics'])
+            'agents' => Agent::query()->get(['id', 'public_id', 'name', 'version', 'last_seen_at', 'server_uuid', 'bot', 'diagnostics'])
                 ->map(fn (Agent $agent): array => [
                     'public_id' => $agent->public_id, 'name' => $agent->name, 'version' => $agent->version,
                     'last_seen_at' => $agent->last_seen_at?->toAtomString(), 'server_uuid' => $agent->server_uuid,
                     'bot' => $decode($agent->bot), 'diagnostics' => $decode($agent->diagnostics),
+                    'diagnostic_history' => DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $agent->id)
+                        ->orderByDesc('first_seen_at')->limit(50)->get([
+                            'kind', 'severity', 'server_uuid as server', 'guild_id as guild', 'message',
+                            'first_seen_at', 'last_seen_at', 'resolved_at',
+                        ]),
                 ]),
             'guilds' => DB::table('ext_pterorelay_guilds')->get()->map(function (object $guild): object {
                 $guild->channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $guild->id)->orderBy('position')
