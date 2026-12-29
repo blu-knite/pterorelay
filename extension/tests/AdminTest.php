@@ -138,3 +138,57 @@ test('diagnostic history rejects invalid pagination and filter values', function
             ->assertUnprocessable();
     }
 });
+
+test('diagnostic history can filter an agent without live diagnostics', function (): void {
+    $quietAgent = Support::agent();
+    $activeAgent = Support::agent();
+    $now = now();
+
+    foreach ([$quietAgent, $activeAgent] as $index => $agent) {
+        DB::table('ext_pterorelay_diagnostic_events')->insert([
+            'agent_id' => $agent->id,
+            'fingerprint' => hash('sha256', 'agent-filter-'.$index),
+            'kind' => 'event_output',
+            'severity' => 'error',
+            'server_uuid' => null,
+            'guild_id' => null,
+            'message' => 'Historical event '.$index,
+            'first_seen_at' => $now->copy()->subMinutes($index),
+            'last_seen_at' => $now->copy()->subMinutes($index),
+            'resolved_at' => null,
+        ]);
+    }
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history?agent='.$quietAgent->public_id)
+        ->assertOk()
+        ->assertJsonPath('total', 1)
+        ->assertJsonPath('data.0.agent.public_id', $quietAgent->public_id)
+        ->assertJsonPath('data.0.event.message', 'Historical event 0');
+});
+
+test('diagnostic history uses event id as a deterministic timestamp tie breaker', function (): void {
+    $agent = Support::agent();
+    $seenAt = now();
+    $base = [
+        'agent_id' => $agent->id,
+        'kind' => 'event_output',
+        'severity' => 'error',
+        'server_uuid' => null,
+        'guild_id' => null,
+        'first_seen_at' => $seenAt,
+        'last_seen_at' => $seenAt,
+        'resolved_at' => null,
+    ];
+
+    DB::table('ext_pterorelay_diagnostic_events')->insert([
+        $base + ['fingerprint' => hash('sha256', 'tie-first'), 'message' => 'First inserted'],
+        $base + ['fingerprint' => hash('sha256', 'tie-second'), 'message' => 'Second inserted'],
+    ]);
+
+    $this->actingAs(User::factory()->create(['root_admin' => true]))
+        ->getJson('/api/admin/extensions/pterorelay-discord/diagnostic-history')
+        ->assertOk()
+        ->assertJsonPath('data.0.event.message', 'Second inserted')
+        ->assertJsonPath('data.1.event.message', 'First inserted');
+});
