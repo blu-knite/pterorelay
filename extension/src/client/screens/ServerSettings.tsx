@@ -939,20 +939,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         outTemplate={form.template} onOutTemplate={(value) => setForm((current) => ({ ...current, template: value }))} />
                 ))}
-                {(adapter.events ?? []).map((event) => (
-                    <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
-                        onToggle={() => toggleFeature(event.id)}
-                        channels={channels} channelValues={eventChannels}
-                        onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
-                        style={effectiveStyle(event, eventStyles)}
-                        onPattern={(pattern) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), pattern } }))}
-                        output={event.id === 'chat'
-                            ? effectiveChatOutput(event, chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url, Boolean(binding.chat_in_options))
-                            : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id] ?? eventSenders[event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id])}
-                        onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
-                        overridden={event.id in eventStyles}
-                        chatPattern={chatPattern} onChatPattern={setChatPattern} />
-                ))}
+
             </div>
             <div><button type="button" className="prelay:w-fit prelay:text-sm prelay:underline prelay:disabled:opacity-50" disabled={saving}
                 onClick={() => setColors({ ...EVENT_DEFAULTS })}>Reset colours to defaults</button></div>
@@ -984,6 +971,28 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     </label>
                 </div>
                 </fieldset>
+                <div className="prelay:grid prelay:gap-3">
+                    <div className="prelay:grid prelay:gap-1">
+                        <span className="prelay:font-medium">Preset event triggers</span>
+                        <p className="prelay:text-xs prelay:text-muted-foreground">Configure preset events here: enable or disable each event, set its console pattern, choose its Discord channel, and edit its message, embed, or webhook output.</p>
+                    </div>
+                    <div className="prelay:grid prelay:gap-3 prelay:md:grid-cols-2">
+                    {(adapter.events ?? []).map((event) => (
+                        <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
+                            onToggle={() => toggleFeature(event.id)}
+                            channels={channels} channelValues={eventChannels}
+                            onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
+                            style={effectiveStyle(event, eventStyles)}
+                            onPattern={(pattern) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), pattern } }))}
+                            output={event.id === 'chat'
+                                ? effectiveChatOutput(event, chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url, Boolean(binding.chat_in_options))
+                                : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id] ?? eventSenders[event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id])}
+                            onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
+                            overridden={event.id in eventStyles}
+                            chatPattern={chatPattern} onChatPattern={setChatPattern} />
+                    ))}
+                    </div>
+                </div>
                 <div className="prelay:grid prelay:gap-2 prelay:text-sm">
                     <span className="prelay:font-medium">Custom console triggers</span>
                     <CustomTriggersEditor value={form.custom_triggers} disabled={saving} onChange={(value) => setForm((current) => ({ ...current, custom_triggers: value }))} />
