@@ -13,11 +13,11 @@ type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: 
     webhook?: { name?: string; icon?: string }; output?: EventOutput;
 }> };
 type EmbedField = { name: string; value: string; inline?: boolean };
-type EventStyle = { title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[]; output?: EventOutput };
+type EventStyle = { pattern?: string; title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[]; output?: EventOutput };
 type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null; events?: Record<string, EventStyle>; chat_pattern?: string };
 type PresetStatus = 'verified' | 'likely' | 'unverified';
 type AdapterEvent = {
-    id: string; enabled?: boolean; embed: boolean; message?: string | null;
+    id: string; pattern?: string; enabled?: boolean; embed: boolean; message?: string | null;
     embed_style?: EventStyle | null;
     webhook?: { name?: string; icon?: string } | null;
     /** Canonical preset output; legacy fields above remain for older agent bundles. */
@@ -316,7 +316,7 @@ function EventCard({ event, enabled, disabled, onToggle, channels, channelValues
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    style: EventStyle; output: EventOutput; onOutput: (value: EventOutput) => void; overridden: boolean;
+    style: EventStyle; output: EventOutput; onOutput: (value: EventOutput) => void; onPattern: (value: string) => void; overridden: boolean;
     chatPattern: string; onChatPattern: (value: string) => void;
 }) {
     const isChat = event.id === 'chat';
@@ -343,8 +343,13 @@ function EventCard({ event, enabled, disabled, onToggle, channels, channelValues
             <details className="prelay:text-sm">
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
-                    {!isChat && <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />}
-                    {isChat && <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />}
+                    {!isChat && <label className="prelay:grid prelay:gap-1">
+                        <span className="prelay:text-muted-foreground">Console pattern</span>
+                        <input className={monoClass} maxLength={500} disabled={disabled}
+                            value={style.pattern ?? event.pattern ?? ''}
+                            onChange={(change) => onPattern(change.target.value)} />
+                    </label>}
+                    <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />
                     {!isChat && (
                         <label className="prelay:grid prelay:gap-1">
                             <span className="prelay:text-muted-foreground">Channel</span>
@@ -523,7 +528,7 @@ function effectiveOutput(event: AdapterEvent, style: EventStyle, legacySender?: 
 
 /** The embed style an event posts with: the panel's override if set, else the preset's. */
 function effectiveStyle(event: AdapterEvent, overrides: Record<string, EventStyle>): EventStyle {
-    return overrides[event.id] ?? event.embed_style ?? {};
+    return { ...(event.embed_style ?? {}), ...(overrides[event.id] ?? {}) };
 }
 
 /** Convert the pre-canonical Game → Discord settings into the shared event output contract. */
@@ -940,6 +945,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                         channels={channels} channelValues={eventChannels}
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
                         style={effectiveStyle(event, eventStyles)}
+                        onPattern={(pattern) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), pattern } }))}
                         output={event.id === 'chat'
                             ? effectiveChatOutput(event, chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url, Boolean(binding.chat_in_options))
                             : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id] ?? eventSenders[event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id])}
