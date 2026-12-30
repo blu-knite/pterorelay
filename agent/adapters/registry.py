@@ -61,19 +61,32 @@ def with_event_overrides(preset: dict, overrides: dict | None) -> dict | None:
     preset_patterns = preset_inbound.get("patterns") or {}
     preset_triggers = {item.get("id") for item in preset_inbound.get("custom_triggers") or [] if isinstance(item, dict)}
     for event_id, change in (overrides.get("events") or {}).items() if has_events else ():
-        style = change.get("embed_style") if isinstance(change, dict) else None
-        if not isinstance(event_id, str) or event_id == "chat" or not isinstance(style, dict):
+        if not isinstance(event_id, str) or event_id == "chat" or not isinstance(change, dict):
             continue
-        trigger = {
-            "id": event_id, "name": event_id, "format": "embed",
-            "embed_style": {key: style[key] for key in ("title", "footer", "footer_icon", "thumbnail", "author_name", "author_icon") + ("fields", ) if style.get(key)},
-            "color": style.get("color") or None,
-        }
+        style = change.get("embed_style")
+        pattern = change.get("pattern")
+        has_pattern = isinstance(pattern, str) and bool(pattern.strip())
+        has_style = isinstance(style, dict) and bool(style)
+        if not has_pattern and not has_style:
+            continue
+        trigger = {"id": event_id, "name": event_id}
+        if has_pattern:
+            trigger["pattern"] = pattern.strip()
+        if has_style:
+            trigger.update({
+                "format": "embed",
+                "embed_style": {
+                    key: style[key]
+                    for key in ("title", "footer", "footer_icon", "thumbnail", "author_name", "author_icon", "fields")
+                    if style.get(key)
+                },
+                "color": style.get("color") or None,
+            })
         if event_id not in preset_triggers:
             if event_id not in preset_patterns:
                 continue
-            trigger["pattern"] = preset_patterns[event_id]
-            trigger["message"] = DEFAULT_MESSAGES.get(event_id, "{line}")
+            trigger.setdefault("pattern", preset_patterns[event_id])
+            trigger.setdefault("message", DEFAULT_MESSAGES.get(event_id, "{line}"))
             patterns[event_id] = None  # the built-in path must not post this event as well
         triggers.append(trigger)
     if isinstance(chat_pattern, str) and _valid_chat_pattern(chat_pattern.strip()):
