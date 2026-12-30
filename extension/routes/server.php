@@ -156,7 +156,8 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'adapter_config' => ['present', 'nullable', 'array:out,in,avatar_url,events,chat_pattern'],
         'adapter_config.chat_pattern' => ['sometimes', 'nullable', 'string', 'max:500'],
         'adapter_config.events' => ['sometimes', 'nullable', 'array'],
-        'adapter_config.events.*' => ['array:title,color,footer,footer_icon,thumbnail,author_name,author_icon,fields,output'],
+        'adapter_config.events.*' => ['array:pattern,title,color,footer,footer_icon,thumbnail,author_name,author_icon,fields,output'],
+        'adapter_config.events.*.pattern' => ['sometimes', 'string', 'max:500'],
         'adapter_config.events.*.output' => ['sometimes', 'array:format,message,embed,sender'],
         'adapter_config.events.*.output.format' => ['required_with:adapter_config.events.*.output', 'in:plain,embed'],
         'adapter_config.events.*.output.message' => ['sometimes', 'array:content'],
@@ -402,6 +403,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         ...array_values($config['in']['patterns'] ?? []),
         ...($config['in']['ignore'] ?? []),
         ...array_column($config['in']['custom_triggers'] ?? [], 'pattern'),
+        ...array_column($config['events'] ?? [], 'pattern'),
     ], static fn (mixed $value): bool => is_string($value) && (str_starts_with($value, '^') || str_starts_with($value, 're:')));
     foreach (array_map(static fn (string $value): string => str_starts_with($value, 're:') ? substr($value, 3) : $value, $patterns) as $regex) {
         // \x01 never occurs in a real pattern, so it is a safe delimiter.
