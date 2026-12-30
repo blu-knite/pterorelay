@@ -222,7 +222,7 @@ function syncCustomTriggerOutput(trigger: CustomTrigger, output: EventOutput): C
     return {
         ...trigger,
         output,
-        message: output.message?.content ?? '',
+        message: output.message?.content ?? (output.format === 'embed' ? embed.description ?? '' : ''),
         format: sender.mode === 'webhook' ? 'webhook' : output.format,
         color: embed.color ?? null,
         embed_style: output.format === 'embed' ? style : {},
