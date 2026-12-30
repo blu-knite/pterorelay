@@ -312,7 +312,7 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
 }
 
 /** One card per event of the game's preset: its switch, its format (from the preset), and its options. */
-function EventCard({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, style, output, onOutput, overridden, chatPattern, onChatPattern }: {
+function EventCard({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, style, output, onOutput, onPattern, overridden, chatPattern, onChatPattern }: {
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
