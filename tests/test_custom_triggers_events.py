@@ -95,8 +95,9 @@ class ConversionTests(unittest.TestCase):
         trigger = {
             "id": "calladmin", "name": "calladmin", "enabled": True,
             "pattern": "^\\\\[CallAdmin\\\\] (?P<details>.*)$",
-            "message": "{details}", "format": "embed", "color": "#16D900",
-            "embed_style": {"title": "Legacy title"}, "webhook": [],
+            # Deliberately stale legacy values: canonical output must win.
+            "message": "{details}", "format": "plain", "color": None,
+            "embed_style": [], "webhook": [],
             "output": output,
         }
         event = m_triggers.triggers_to_events([trigger])["calladmin"]
