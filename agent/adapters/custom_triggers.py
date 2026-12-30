@@ -50,6 +50,24 @@ def triggers_to_events(triggers: list) -> dict:
         pattern = trigger.get("pattern")
         if not isinstance(pattern, str) or not pattern.strip():
             raise TriggerError(f"{where}: pattern is required")
+        canonical = trigger.get("output")
+        if not _empty(canonical):
+            if not isinstance(canonical, dict):
+                raise TriggerError(f"{where}: output must be an object")
+            fmt = canonical.get("format")
+            if fmt not in ("plain", "embed"):
+                raise TriggerError(f"{where}: output.format must be plain or embed")
+            event = {"pattern": pattern, "embed": fmt == "embed", "output": canonical}
+            if trigger.get("enabled") is False:
+                event["enabled"] = False
+            message = (canonical.get("message") or {}).get("content")
+            if not isinstance(message, str) and fmt == "embed":
+                message = (canonical.get("embed") or {}).get("description")
+            if isinstance(message, str):
+                event["message"] = message
+            events[trigger_id] = event
+            continue
+
         fmt = trigger.get("format", "plain")
         if fmt not in FORMATS:
             raise TriggerError(f"{where}: format must be one of {', '.join(FORMATS)}")
@@ -78,12 +96,6 @@ def triggers_to_events(triggers: list) -> dict:
             webhook = webhook or {"name": trigger.get("name") or trigger_id}
         if webhook:
             event["webhook"] = webhook
-        # Keep the canonical output intact. Older trigger objects can carry legacy fields
-        # alongside it; the canonical object is authoritative at runtime.
-        if not _empty(trigger.get("output")):
-            if not isinstance(trigger["output"], dict):
-                raise TriggerError(f"{where}: output must be an object")
-            event["output"] = trigger["output"]
         events[trigger_id] = event
     return events
 
