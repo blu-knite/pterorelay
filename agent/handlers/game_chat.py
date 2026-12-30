@@ -373,11 +373,13 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         output = normalize_event_output(key, {"output": event.custom_output}, binding)
         if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, key):
             return
-    # A panel-authored canonical chat output also applies to native adapter chat events.
+    # Canonical panel event outputs apply to every native adapter event, not only chat.
+    # Without this, join/leave/death/broadcast events keep using the preset renderer even
+    # though the panel saved and the agent received their canonical output overrides.
     panel_events = (binding.get("adapter_config") or {}).get("events", {})
-    panel_chat = panel_events.get("chat", {}) if isinstance(panel_events, dict) else {}
-    if event.kind == "chat" and isinstance(panel_chat, dict) and isinstance(panel_chat.get("output"), dict):
-        output = normalize_event_output("chat", {}, binding)
+    panel_event = panel_events.get(key, {}) if isinstance(panel_events, dict) else {}
+    if isinstance(panel_event, dict) and isinstance(panel_event.get("output"), dict):
+        output = normalize_event_output(key, {}, binding)
         if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, sender_key):
             return
     if event.custom_format is not None and event.kind != "chat":
