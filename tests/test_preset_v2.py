@@ -5,7 +5,7 @@ import unittest
 from adapters import validation
 from adapters.engine import dialect_for, merge_custom_triggers, parse_line
 from adapters.event_model import normalize_event_output, to_legacy
-from adapters.registry import PRESET_DIR, event_list, presets
+from adapters.registry import PRESET_DIR, catalog, event_list, presets, with_event_overrides
 
 PRESETS = sorted(PRESET_DIR.glob("*.json"))
 
@@ -72,6 +72,29 @@ class MigrationTests(unittest.TestCase):
             self.assertNotIn("version", preset)
             self.assertNotIn("events", preset)
 
+
+    def test_catalog_keeps_version_2_events_out_of_advanced_custom_triggers(self):
+        for adapter in catalog():
+            event_ids = {event["id"] for event in adapter["events"]}
+            trigger_ids = {
+                trigger["id"]
+                for trigger in adapter["defaults"].get("in", {}).get("custom_triggers", [])
+                if isinstance(trigger, dict) and trigger.get("id")
+            }
+            with self.subTest(adapter=adapter["id"]):
+                self.assertFalse(event_ids & trigger_ids)
+        cs16 = next(item for item in catalog() if item["id"] == "counter-strike-1-6")
+        calladmin = next(item for item in cs16["events"] if item["id"] == "calladmin")
+        self.assertTrue(calladmin["pattern"].startswith("^"))
+
+    def test_panel_event_pattern_override_updates_the_runtime_trigger(self):
+        preset = to_legacy(base_v2({"join": {"pattern": "^JOIN (?P<player>\\w+)$"}}))
+        overrides = {"events": {"join": {"pattern": "^ENTER (?P<player>\\w+)$"}}}
+        dialect = dialect_for(preset, with_event_overrides(preset, overrides))
+        self.assertIsNone(parse_line(dialect, "JOIN Alice"))
+        event = parse_line(dialect, "ENTER Alice")
+        self.assertIsNotNone(event)
+        self.assertEqual(event.player, "Alice")
 
     def test_panel_catalog_exposes_full_canonical_event_output(self):
         output = {
