@@ -18,7 +18,7 @@ from adapters import validation
 
 FORMATS = ("plain", "embed", "webhook")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-KNOWN_KEYS = {"id", "name", "enabled", "pattern", "message", "format", "color", "embed_style", "webhook", "cooldown", "priority"}
+KNOWN_KEYS = {"id", "name", "enabled", "pattern", "message", "format", "color", "embed_style", "webhook", "cooldown", "priority", "output"}
 STYLE_KEYS = ("title", "footer", "thumbnail", "fields")
 
 
@@ -78,6 +78,12 @@ def triggers_to_events(triggers: list) -> dict:
             webhook = webhook or {"name": trigger.get("name") or trigger_id}
         if webhook:
             event["webhook"] = webhook
+        # Keep the canonical output intact. Older trigger objects can carry legacy fields
+        # alongside it; the canonical object is authoritative at runtime.
+        if not _empty(trigger.get("output")):
+            if not isinstance(trigger["output"], dict):
+                raise TriggerError(f"{where}: output must be an object")
+            event["output"] = trigger["output"]
         events[trigger_id] = event
     return events
 
