@@ -312,7 +312,7 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
 }
 
 /** One card per event of the game's preset: its switch, its format (from the preset), and its options. */
-function EventCard({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, style, output, onOutput, onPattern, overridden, chatPattern, onChatPattern }: {
+function EventTriggerRow({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, style, output, onOutput, onPattern, overridden, chatPattern, onChatPattern }: {
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
@@ -327,48 +327,40 @@ function EventCard({ event, enabled, disabled, onToggle, channels, channelValues
     const summary = [isChat ? 'Game chat' : output.format === 'embed' ? 'Embed' : 'Plain message', channelName ?? 'chat channel',
         output.sender?.mode === 'webhook' ? (output.sender.name || (isChat ? 'Player identity' : 'Webhook')) : 'Bot'].join(' · ');
     return (
-        <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
-            <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
-                <div className="prelay:grid">
-                    <h4 className="prelay:font-semibold prelay:text-foreground">{title}</h4>
+        <details className="prelay:border-b prelay:border-border">
+            <summary className="prelay:flex prelay:cursor-pointer prelay:list-none prelay:items-center prelay:justify-between prelay:gap-3 prelay:py-3">
+                <span className="prelay:grid prelay:gap-0.5">
+                    <span className="prelay:font-medium">{title}</span>
                     <span className="prelay:text-xs prelay:text-muted-foreground">{summary}{overridden ? ' · edited for this server' : ''}</span>
-                </div>
-                <button type="button" role="switch" aria-checked={enabled} aria-label={`${title}: ${enabled ? 'on' : 'off'}`}
-                    onClick={onToggle} disabled={disabled}
-                    className={`prelay:relative prelay:h-6 prelay:w-11 prelay:shrink-0 prelay:rounded-full prelay:transition ${enabled ? 'prelay:bg-emerald-500' : 'prelay:bg-muted-foreground/40'}`}>
-                    <span className={`prelay:absolute prelay:left-0.5 prelay:top-0.5 prelay:h-5 prelay:w-5 prelay:rounded-full prelay:bg-white prelay:transition ${enabled ? 'prelay:translate-x-5' : ''}`} />
-                </button>
+                </span>
+                <span className="prelay:text-xs prelay:text-muted-foreground">Configure</span>
+            </summary>
+            <div className="prelay:grid prelay:gap-3 prelay:pb-4">
+                <label className="prelay:flex prelay:items-center prelay:gap-2 prelay:text-sm">
+                    <input type="checkbox" disabled={disabled} checked={enabled} onChange={onToggle} /> Enabled
+                </label>
+                {event.message && <p className="prelay:text-sm prelay:text-muted-foreground">{event.message}</p>}
+                {!isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Console pattern</span>
+                    <input className={monoClass} maxLength={500} disabled={disabled}
+                        value={style.pattern ?? event.pattern ?? ''}
+                        onChange={(change) => onPattern(change.target.value)} />
+                </label>}
+                <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />
+                {!isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Discord channel</span>
+                    <select className={fieldClass} value={value} disabled={disabled} onChange={(change) => onChannel(event.id, change.target.value)}>
+                        <option value="">Default (chat channel)</option>
+                        {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                    </select>
+                </label>}
+                {isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Chat pattern (empty uses the preset's)</span>
+                    <input className={fieldClass} disabled={disabled} maxLength={500} value={chatPattern} onChange={(change) => onChatPattern(change.target.value)} />
+                    <span className="prelay:text-xs prelay:text-muted-foreground">{'Must capture (?P<player>…) and (?P<message>…). Colour codes are removed before matching; lines with (Terrorist), (Counter-Terrorist) or (Spectator) are skipped in the preset.'}</span>
+                </label>}
             </div>
-            {event.message && <p className="prelay:text-sm prelay:text-muted-foreground">{event.message}</p>}
-            <details className="prelay:text-sm">
-                <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
-                <div className="prelay:mt-3 prelay:grid prelay:gap-3">
-                    {!isChat && <label className="prelay:grid prelay:gap-1">
-                        <span className="prelay:text-muted-foreground">Console pattern</span>
-                        <input className={monoClass} maxLength={500} disabled={disabled}
-                            value={style.pattern ?? event.pattern ?? ''}
-                            onChange={(change) => onPattern(change.target.value)} />
-                    </label>}
-                    <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />
-                    {!isChat && (
-                        <label className="prelay:grid prelay:gap-1">
-                            <span className="prelay:text-muted-foreground">Channel</span>
-                            <select className={fieldClass} value={value} disabled={disabled} onChange={(change) => onChannel(event.id, change.target.value)}>
-                                <option value="">Default (chat channel)</option>
-                                {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
-                            </select>
-                        </label>
-                    )}
-                    {isChat && (
-                        <label className="prelay:grid prelay:gap-1">
-                            <span className="prelay:text-muted-foreground">Chat pattern (empty uses the preset's)</span>
-                            <input className={fieldClass} disabled={disabled} maxLength={500} value={chatPattern} onChange={(change) => onChatPattern(change.target.value)} />
-                            <span className="prelay:text-xs prelay:text-muted-foreground">{'Must capture (?P<player>…) and (?P<message>…). Colour codes are removed before matching; lines with (Terrorist), (Counter-Terrorist) or (Spectator) are skipped in the preset.'}</span>
-                        </label>
-                    )}
-                </div>
-            </details>
-        </div>
+        </details>
     );
 }
 
@@ -978,7 +970,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     </div>
                     <div className="prelay:grid prelay:gap-3 prelay:md:grid-cols-2">
                     {(adapter.events ?? []).map((event) => (
-                        <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
+                        <EventTriggerRow key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
                             onToggle={() => toggleFeature(event.id)}
                             channels={channels} channelValues={eventChannels}
                             onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
