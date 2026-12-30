@@ -80,6 +80,29 @@ class ConversionTests(unittest.TestCase):
         self.assertNotIn("custom_triggers", data["in"])
         self.assertIn("chat", data["events"])
 
+    def test_canonical_output_is_preserved_when_converting_a_custom_trigger(self):
+        output = {
+            "format": "embed",
+            "message": {"content": None},
+            "embed": {
+                "color": "#16D900",
+                "title": "Call Admin Report",
+                "footer": {"text": "{date}"},
+                "fields": [{"name": "Map", "value": "{map}", "inline": True}],
+            },
+            "sender": {"mode": "bot"},
+        }
+        trigger = {
+            "id": "calladmin", "name": "calladmin", "enabled": True,
+            "pattern": "^\\\\[CallAdmin\\\\] (?P<details>.*)$",
+            "message": "{details}", "format": "embed", "color": "#16D900",
+            "embed_style": {"title": "Legacy title"}, "webhook": [],
+            "output": output,
+        }
+        event = m_triggers.triggers_to_events([trigger])["calladmin"]
+        self.assertEqual(event["output"], output)
+        self.assertEqual(validation.check_preset(wrap({"calladmin": event})), [])
+
     def test_version_1_files_are_not_converted(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "old.json"
