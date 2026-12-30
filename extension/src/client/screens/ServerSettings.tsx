@@ -205,6 +205,38 @@ function customTriggerOutput(trigger: CustomTrigger): EventOutput {
     };
 }
 
+/** Keep compatibility fields aligned whenever the canonical editor changes a trigger output. */
+function syncCustomTriggerOutput(trigger: CustomTrigger, output: EventOutput): CustomTrigger {
+    const embed = output.embed ?? {};
+    const sender = output.sender ?? { mode: 'bot' as const };
+    const style: EventStyle = {
+        ...(embed.title ? { title: embed.title } : {}),
+        ...(embed.color ? { color: embed.color } : {}),
+        ...(embed.thumbnail ? { thumbnail: embed.thumbnail } : {}),
+        ...(embed.fields?.length ? { fields: embed.fields } : {}),
+        ...(embed.author?.name ? { author_name: embed.author.name } : {}),
+        ...(embed.author?.icon_url ? { author_icon: embed.author.icon_url } : {}),
+        ...(embed.footer?.text ? { footer: embed.footer.text } : {}),
+        ...(embed.footer?.icon_url ? { footer_icon: embed.footer.icon_url } : {}),
+    };
+    return {
+        ...trigger,
+        output,
+        message: output.message?.content ?? '',
+        format: sender.mode === 'webhook' ? 'webhook' : output.format,
+        color: embed.color ?? null,
+        embed_style: output.format === 'embed' ? style : {},
+        webhook: sender.mode === 'webhook'
+            ? { ...(sender.name ? { name: sender.name } : {}), ...(sender.avatar_url ? { icon: sender.avatar_url } : {}) }
+            : {},
+    };
+}
+
+/** Canonical output wins when loading old trigger objects that contain conflicting legacy fields. */
+function normalizeCustomTrigger(trigger: CustomTrigger): CustomTrigger {
+    return trigger.output ? syncCustomTriggerOutput(trigger, trigger.output) : trigger;
+}
+
 function CustomTriggersEditor({ value, onChange, disabled }: {
     value: string; onChange: (value: string) => void; disabled?: boolean;
 }) {
@@ -213,7 +245,8 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
     try {
         const parsed: unknown = JSON.parse(value || '[]');
         if (!Array.isArray(parsed)) throw new Error('Custom triggers must be a JSON array.');
-        triggers = parsed.filter((item): item is CustomTrigger => Boolean(item) && typeof item === 'object' && !Array.isArray(item));
+        triggers = parsed.filter((item): item is CustomTrigger => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+                .map(normalizeCustomTrigger);
     } catch (error) {
         parseError = (error as Error).message;
     }
@@ -257,7 +290,7 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
                         <input className={fieldClass} type="number" min={-100} max={100} disabled={disabled} value={trigger.priority ?? 0} onChange={(event) => patch(index, { priority: Number(event.target.value) })} />
                     </label>
                     <EventOutputEditor value={customTriggerOutput(trigger)} disabled={disabled}
-                        onChange={(output) => patch(index, { output })} />
+                        onChange={(output) => patch(index, syncCustomTriggerOutput(trigger, output))} />
                     <button type="button" disabled={disabled} className="prelay:w-fit prelay:text-sm prelay:text-destructive prelay:underline"
                         onClick={() => update(triggers.filter((_, position) => position !== index))}>Remove trigger</button>
                 </div>
