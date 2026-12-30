@@ -125,6 +125,7 @@ def event_list(preset: dict) -> list[dict]:
         )
         events.append({
             "id": event_id,
+            "pattern": event.get("pattern"),
             "enabled": event.get("enabled", True) is not False,
             "embed": output.get("format") == "embed" if output else bool(event.get("embed")),
             "message": message.get("content") if output else event.get("message") or None,
@@ -140,6 +141,18 @@ def catalog() -> list[dict]:
     items = []
     for preset in sorted(presets().values(), key=lambda item: (item.get("order", 500), item["id"])):
         dialect = dialect_for(preset)
+        event_items = _EVENT_LISTS.get(preset["id"], [])
+        event_ids = {event["id"] for event in event_items}
+        defaults = {key: preset[key] for key in ("out", "in", "avatar_url") if key in preset}
+        # Version-2 events are converted to runtime custom triggers internally. They are
+        # represented by the event cards in the panel, not duplicated in Advanced → Custom
+        # console triggers. User-created custom triggers remain in this list.
+        if isinstance(defaults.get("in"), dict) and event_ids:
+            defaults["in"] = dict(defaults["in"])
+            defaults["in"]["custom_triggers"] = [
+                trigger for trigger in defaults["in"].get("custom_triggers", [])
+                if not isinstance(trigger, dict) or trigger.get("id") not in event_ids
+            ]
         items.append({
             "id": preset["id"],
             "name": preset.get("name", preset["id"]),
@@ -148,9 +161,9 @@ def catalog() -> list[dict]:
             # other parsers; unverified: best effort, check it with the panel's line tester.
             "status": preset.get("status", "unverified"),
             "capabilities": sorted(dialect.capabilities),
-            "defaults": {key: preset[key] for key in ("out", "in", "avatar_url") if key in preset},
+            "defaults": defaults,
             "match": match_keywords(preset),
-            "events": _EVENT_LISTS.get(preset["id"], []),
+            "events": event_items,
         })
     return items
 
