@@ -80,6 +80,12 @@ def replace_once(path: Path, pattern: str, replacement: str) -> None:
 def set_version(version: str) -> None:
     replace_once(EXTENSION / "extension.json", r'^(  "version": )"[^"]+"', rf'\1"{version}"')
     replace_once(EXTENSION / "package.json", r'^(  "version": )"[^"]+"', rf'\1"{version}"')
+    lockfile = EXTENSION / "package-lock.json"
+    lock_text = lockfile.read_text(encoding="utf-8")
+    lock_text, count = re.subn(r'("version": )"[^"]+"', rf'\1"{version}"', lock_text, count=2)
+    if count != 2:
+        raise SystemExit("Expected package-lock.json root and package versions")
+    lockfile.write_text(lock_text, encoding="utf-8", newline="\n")
     replace_once(ROOT / "agent/agent_client.py", r'(version: str = )"[^"]+"', rf'\1"{version}"')
 
 
