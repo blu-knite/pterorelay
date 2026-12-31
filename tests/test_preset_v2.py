@@ -87,6 +87,33 @@ class MigrationTests(unittest.TestCase):
         calladmin = next(item for item in cs16["events"] if item["id"] == "calladmin")
         self.assertTrue(calladmin["pattern"].startswith("^"))
 
+    def test_explicit_custom_trigger_output_is_marked_as_panel_override(self):
+        preset = to_legacy(base_v2({"calladmin": {
+            "pattern": r"^PRESET (?P<details>.+)$",
+            "embed": True,
+            "message": "{details}",
+        }}))
+        custom_output = {
+            "format": "embed",
+            "message": {"content": None},
+            "embed": {"title": "Custom CallAdmin", "fields": [
+                {"name": "Reporter", "value": "{reporterid}", "inline": True},
+            ]},
+            "sender": {"mode": "bot"},
+        }
+        overrides = {"in": {"custom_triggers": [{
+            "id": "calladmin",
+            "name": "calladmin",
+            "enabled": True,
+            "pattern": r"^CUSTOM (?P<reporterid>STEAM_[0-5]:[01]:\d+)$",
+            "output": custom_output,
+        }]}}
+        dialect = dialect_for(preset, overrides)
+        event = parse_line(dialect, "CUSTOM STEAM_0:1:123")
+        self.assertIsNotNone(event)
+        self.assertTrue(event.custom_output_override)
+        self.assertEqual(event.custom_output, custom_output)
+
     def test_panel_event_pattern_override_updates_the_runtime_trigger(self):
         preset = to_legacy(base_v2({"join": {"pattern": "^JOIN (?P<player>\\w+)$"}}))
         overrides = {"events": {"join": {"pattern": "^ENTER (?P<player>\\w+)$"}}}
