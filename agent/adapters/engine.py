@@ -91,6 +91,7 @@ class GameEvent:
     custom_webhook: dict | None = None  # webhook name and icon templates
     custom_captures: dict | None = None  # the named captures of the matching line
     custom_output: dict | None = None  # canonical Discord output carried from the preset
+    custom_output_override: bool = False  # true only when the panel explicitly set this trigger output
 
 
 @dataclass(frozen=True)
@@ -313,6 +314,7 @@ def build_dialect(data: dict) -> Dialect:
             "embed_style": _embed_style(item.get("embed_style")),
             "webhook": _text_fields(item.get("webhook"), ("name", "icon")),
             "output": copy.deepcopy(item.get("output")) if isinstance(item.get("output"), dict) else None,
+            "output_override": bool(item.get("_panel_output_override")),
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
             "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
@@ -367,10 +369,16 @@ def merge_custom_triggers(base: object, overrides: object) -> list:
                     order.remove(key)
                 continue
             if key in by_id:
-                by_id[key] = {**by_id[key], **item}
+                merged = {**by_id[key], **item}
+                if "output" in item:
+                    merged["_panel_output_override"] = True
+                by_id[key] = merged
             else:
                 order.append(key)
-                by_id[key] = item
+                by_id[key] = {
+                    **item,
+                    **({"_panel_output_override": True} if "output" in item else {}),
+                }
     return [by_id[key] for key in order]
 
 
@@ -457,6 +465,7 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
             custom_destination=config["destination"],
             custom_style=config["embed_style"], custom_webhook=config["webhook"],
             custom_output=copy.deepcopy(config["output"]) if isinstance(config.get("output"), dict) else None,
+            custom_output_override=bool(config.get("output_override")),
         )
     return None
 
