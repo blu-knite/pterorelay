@@ -63,6 +63,41 @@ class CanonicalOutputDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.post_embed.assert_not_awaited()
         self.post_plain.assert_not_awaited()
 
+    async def test_explicit_custom_trigger_output_wins_over_same_id_builtin_event_output(self):
+        custom_output = {
+            "format": "embed",
+            "message": {"content": None},
+            "embed": {"title": "Custom CallAdmin", "fields": [
+                {"name": "Reporter", "value": "{reporterid}", "inline": True},
+            ]},
+            "sender": {"mode": "bot"},
+        }
+        event = GameEvent(
+            kind="custom",
+            custom_name="calladmin",
+            custom_output=custom_output,
+            custom_output_override=True,
+            custom_captures={"reporterid": "STEAM_0:1:123"},
+            player=None,
+            message=None,
+            rank=None,
+            raw="CallAdmin report",
+        )
+        binding = {
+            "guild_id": "guild",
+            "dialect": resolve("minecraft-java"),
+            "adapter_config": {"events": {"calladmin": {"output": {
+                "format": "embed",
+                "embed": {"title": "Preset CallAdmin"},
+                "sender": {"mode": "bot"},
+            }}}},
+        }
+        await game_chat.deliver_game_event("srv", binding, event)
+        self.post_bot.assert_awaited_once()
+        embed = self.post_bot.await_args.kwargs["embed"]
+        self.assertEqual(embed.title, "Custom CallAdmin")
+        self.assertEqual(embed.fields[0].value, "STEAM_0:1:123")
+
     async def test_custom_trigger_uses_canonical_webhook_sender(self):
         event = GameEvent(
             kind="custom",
