@@ -370,7 +370,10 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     server_name = m_access.configured_servers().get(server_id, server_id)
     sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
     if isinstance(getattr(event, "custom_output", None), dict):
-        output = normalize_event_output(key, {"output": event.custom_output}, binding)
+        # An explicitly configured trigger output is more specific than a same-ID
+        # built-in event output. Inherited preset output keeps normal panel precedence.
+        output_binding = {} if getattr(event, "custom_output_override", False) else binding
+        output = normalize_event_output(key, {"output": event.custom_output}, output_binding)
         if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, key):
             return
     # Canonical panel event outputs apply to every native adapter event, not only chat.
