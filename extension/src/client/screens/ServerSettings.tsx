@@ -224,7 +224,7 @@ function syncCustomTriggerOutput(trigger: CustomTrigger, output: EventOutput): C
         output,
         message: output.message?.content ?? (output.format === 'embed' ? embed.description ?? '' : ''),
         format: sender.mode === 'webhook' ? 'webhook' : output.format,
-        color: embed.color ?? null,
+        ...(embed.color ? { color: embed.color } : {}),
         embed_style: output.format === 'embed' ? style : {},
         webhook: sender.mode === 'webhook'
             ? { ...(sender.name ? { name: sender.name } : {}), ...(sender.avatar_url ? { icon: sender.avatar_url } : {}) }
