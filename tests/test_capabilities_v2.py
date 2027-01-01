@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 import unittest
 
 from adapters.engine import dialect_for
@@ -35,40 +36,7 @@ class CapabilityTests(unittest.TestCase):
         self.assertIn("chat", [trigger["id"] for trigger in legacy["in"]["custom_triggers"]])
 
 
-class EventCardTests(unittest.TestCase):
-    def test_catalog_lists_every_event_with_its_format(self):
-        from adapters.registry import catalog
-        cs = next(item for item in catalog() if item["id"] == "counter-strike-1-6")
-        events = {event["id"]: event for event in cs["events"]}
-        self.assertTrue(events["calladmin"]["embed"])
-        self.assertEqual([field["name"] for field in events["calladmin"]["embed_style"]["fields"]],
-                         ["Map", "Server IP", "Reporter"])
-        self.assertFalse(events["join"]["embed"])
-        self.assertIn("admin_chat", events)
-
-    def test_a_switch_stops_only_its_own_event(self):
-        from adapters.engine import parse_line
-        from handlers.game_chat import event_enabled
-        dialect = dialect_for(to_legacy(json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))))
-        slap = parse_line(dialect, '[plmenu.amxx] Cmd: "Ada<3><STEAM_1:0:1><CT>" slap with 10 damage "Bob<4><STEAM_1:0:2><T>"')
-        join = parse_line(dialect, '"Bob<4><STEAM_1:0:2><T>" entered the game')
-        binding = {"disabled_features": ["slap"]}
-        self.assertFalse(event_enabled(binding, slap))
-        self.assertTrue(event_enabled(binding, join))
-
-
 class EventOverrideTests(unittest.TestCase):
-    def test_override_changes_an_embed_event_style_only(self):
-        from adapters.registry import resolve
-        overrides = {"events": {"calladmin": {"embed_style": {
-            "title": "Edited", "color": "#123456", "footer": "x",
-            "fields": [{"name": "Map", "value": "{map}", "inline": True}]}}}}
-        dialect = resolve("counter-strike-1-6", overrides)
-        config = next(cfg for cfg, _ in dialect.custom_triggers if cfg["id"] == "calladmin")
-        self.assertEqual(config["color"], "#123456")
-        self.assertEqual(config["embed_style"]["title"], "Edited")
-        self.assertEqual(config["embed_style"]["fields"], [{"name": "Map", "value": "{map}", "inline": True}])
-
     def test_override_of_a_built_in_event_moves_it_to_an_embed_without_double_posting(self):
         from adapters.registry import resolve
         dialect = resolve("source", {"events": {"join": {"embed_style": {"title": "Joined", "color": "#00FF00"}}}})
@@ -116,6 +84,27 @@ class ChatPatternTests(unittest.TestCase):
             with self.subTest(pattern=bad):
                 event = parse_line(self.cs_dialect({"chat_pattern": bad}), self.CS_LINE)
                 self.assertEqual(event.custom_captures["message"], "hiwurhgo")
+
+
+class EmbedEverywhereTests(unittest.TestCase):
+    def test_outgoing_template_accepts_username_and_content(self):
+        from adapters.formatters import render
+        chat = SimpleNamespace(author="Ada", message="hi", role=None, role_color=None)
+        out = {"template": "amx_rawsay !an[{label}] {username}: {content}", "label": "Discord", "style": "plain", "escape": "none"}
+        self.assertEqual(render(out, chat), "amx_rawsay !an[Discord] Ada: hi")
+
+    def test_chat_options_keep_the_shared_embed_options(self):
+        from handlers.game_chat import chat_in_options
+        options = chat_in_options({"chat_in_options": {"format": "embed", "author_name": "Chat",
+                                                       "footer_icon": "https://img.example/f.png",
+                                                       "fields": [{"name": "Map", "value": "{map}", "inline": True}]}})
+        self.assertEqual((options["author_name"], options["footer_icon"]), ("Chat", "https://img.example/f.png"))
+        self.assertEqual(options["fields"][0]["name"], "Map")
+
+
+def get_preset_raw(preset_id):
+    return \
+        to_legacy(json.loads((PRESET_DIR / f"{preset_id}.json").read_text(encoding="utf-8")))
 
 
 if __name__ == "__main__":

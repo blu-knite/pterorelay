@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, 'refactor/**', 'feat/**']
+    branches: [main, 'refactor/**', 'refactoring', 'feat/**']
     tags: ["v*"]
   pull_request:
   workflow_dispatch:

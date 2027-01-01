@@ -108,6 +108,68 @@ test('the heartbeat syncs guilds and channels and skips guilds of other agents',
         ->and(DB::table('ext_pterorelay_guilds')->where('discord_id', '999999999999999999')->value('agent_id'))->toBe($other->id);
 });
 
+test('heartbeat diagnostics are persisted and cleared when an agent reports recovery', function (): void {
+    $problem = [
+        'kind' => 'event_output',
+        'severity' => 'error',
+        'server' => $this->server->uuid,
+        'guild' => null,
+        'message' => 'Event output exceeds the Discord embed description maximum 4096.',
+        'since' => '2026-12-29T00:00:00+00:00',
+    ];
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(json_decode($this->agent->fresh()->diagnostics, true))
+        ->toMatchArray(['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1])
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->count())->toBe(1);
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->count())->toBe(1)
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNull('resolved_at')->count())->toBe(1);
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(json_decode($this->agent->fresh()->diagnostics, true))
+        ->toMatchArray(['problems' => [], 'relayed' => 1, 'live' => 1, 'websocket' => 1])
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNotNull('resolved_at')->count())->toBe(1);
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem], 'relayed' => 1, 'live' => 1, 'websocket' => 1],
+    ])->assertSuccessful();
+
+    expect(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->count())->toBe(2)
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->whereNull('resolved_at')->count())->toBe(1);
+});
+
+test('keyed diagnostics update their message without creating duplicate history rows', function (): void {
+    $problem = [
+        'kind' => 'event_output', 'key' => 'event_output:player_join', 'severity' => 'error',
+        'server' => $this->server->uuid, 'guild' => null, 'message' => 'Initial validation error.',
+    ];
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem]],
+    ])->assertSuccessful();
+
+    $problem['message'] = 'Updated validation error.';
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => [$problem]],
+    ])->assertSuccessful();
+
+    $events = DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $this->agent->id)->get();
+    expect($events)->toHaveCount(1)
+        ->and($events->first()->message)->toBe('Updated validation error.')
+        ->and($events->first()->resolved_at)->toBeNull();
+});
+
 test('config lists linked servers but never the agent\'s own server', function (): void {
     [, $own] = $this->generateTestAccount();
     Support::bind($this->server, $this->guild);
@@ -119,16 +181,65 @@ test('config lists linked servers but never the agent\'s own server', function (
     expect(array_column($servers, 'uuid'))->toBe([$this->server->uuid]);
 });
 
-test('config resolves each server\'s notification channel over the Discord server\'s', function (): void {
+
+test('config syncs canonical preset overrides, custom triggers and disabled features to the agent', function (): void {
+    $output = [
+        'format' => 'embed',
+        'message' => ['content' => '{player} joined'],
+        'embed' => ['title' => 'Welcome', 'description' => '{player} joined'],
+        'sender' => ['mode' => 'webhook', 'name' => '{player}', 'avatar_url' => 'https://example.com/player.png'],
+    ];
+    $overrides = [
+        'events' => ['join' => ['output' => $output]],
+        'in' => ['custom_triggers' => [[
+            'id' => 'moderation-kick',
+            'name' => 'kick',
+            'enabled' => true,
+            'pattern' => '^KICK (?P<player>.+)$',
+            'output' => ['format' => 'plain', 'message' => ['content' => '{player} was kicked'], 'sender' => ['mode' => 'bot']],
+        ]]],
+    ];
+    Support::bind($this->server, $this->guild, [
+        'game_adapter' => 'counter-strike-1-6',
+        'adapter_config' => json_encode($overrides, JSON_THROW_ON_ERROR),
+        'disabled_features' => json_encode(['death', 'advancements'], JSON_THROW_ON_ERROR),
+    ]);
+
+    $binding = collect(agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json('servers'))
+        ->firstWhere('uuid', $this->server->uuid);
+
+    expect($binding['game_adapter'])->toBe('counter-strike-1-6')
+        ->and($binding['adapter_config']['events']['join']['output'])->toEqual($output)
+        ->and($binding['adapter_config']['in']['custom_triggers'][0]['id'])->toBe('moderation-kick')
+        ->and($binding['disabled_features'])->toBe(['death', 'advancements']);
+});
+
+test('agent config does not expose guild-wide chat or notification channel defaults', function (): void {
     [, $other] = $this->generateTestAccount();
-    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['notification_channel_id' => '444444444444444444']);
-    Support::bind($this->server, $this->guild, ['notification_channel_id' => '555555555555555555']);
+    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update([
+        'integration_channel_id' => '444444444444444444',
+        'notification_channel_id' => '444444444444444445',
+    ]);
+    Support::bind($this->server, $this->guild, [
+        'chat_channel_id' => '555555555555555555',
+        'notification_channel_id' => '555555555555555556',
+    ]);
     Support::bind($other, $this->guild);
 
-    $servers = collect(agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json('servers'))->keyBy('uuid');
+    $payload = agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json();
+    $servers = collect($payload['servers'])->keyBy('uuid');
 
-    expect($servers[$this->server->uuid]['notification_channel_id'])->toBe('555555555555555555')
-        ->and($servers[$other->uuid]['notification_channel_id'])->toBe('444444444444444444');
+    expect($servers[$this->server->uuid])->not->toHaveKey('chat_channel_id')
+        ->not->toHaveKey('notification_channel_id')
+        ->not->toHaveKey('legacy_chat_channel_id')
+        ->not->toHaveKey('legacy_notification_channel_id')
+        ->and($servers[$this->server->uuid]['event_channels'])->toBe([
+            'chat' => '555555555555555555',
+            'server_ready' => '555555555555555556',
+            'server_stop' => '555555555555555556',
+        ])
+        ->and($payload['guilds'][0])->not->toHaveKey('integration_channel_id')
+        ->not->toHaveKey('notification_channel_id');
 });
 
 test('config includes the address players connect to', function (): void {
@@ -316,6 +427,36 @@ test('the heartbeat prunes audit entries older than 90 days', function (): void 
 
     expect(DB::table('ext_pterorelay_audit_logs')->where('id', $old)->exists())->toBeFalse()
         ->and(DB::table('ext_pterorelay_audit_logs')->where('id', $recent)->exists())->toBeTrue();
+});
+
+test('the heartbeat prunes only resolved diagnostic history older than 90 days', function (): void {
+    $insert = function (string $kind, ?\DateTimeInterface $resolvedAt): int {
+        $seen = now()->subDays(100);
+        return (int) DB::table('ext_pterorelay_diagnostic_events')->insertGetId([
+            'agent_id' => $this->agent->id,
+            'fingerprint' => hash('sha256', $kind),
+            'kind' => $kind,
+            'severity' => 'error',
+            'server_uuid' => $this->server->uuid,
+            'guild_id' => null,
+            'message' => $kind,
+            'first_seen_at' => $seen,
+            'last_seen_at' => $seen,
+            'resolved_at' => $resolvedAt,
+        ]);
+    };
+    $oldResolved = $insert('old-resolved', now()->subDays(91));
+    $recentResolved = $insert('recent-resolved', now()->subDays(89));
+    $oldActive = $insert('old-active', null);
+    \Illuminate\Support\Facades\Cache::forget('pterorelay:diagnostic-prune');
+
+    agentCall($this, $this->agent, 'POST', '/pterorelay-agent/heartbeat', [
+        'diagnostics' => ['problems' => []],
+    ])->assertSuccessful();
+
+    expect(DB::table('ext_pterorelay_diagnostic_events')->where('id', $oldResolved)->exists())->toBeFalse()
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('id', $recentResolved)->exists())->toBeTrue()
+        ->and(DB::table('ext_pterorelay_diagnostic_events')->where('id', $oldActive)->exists())->toBeTrue();
 });
 
 test('the agent gets a websocket token that can only read the console', function (): void {

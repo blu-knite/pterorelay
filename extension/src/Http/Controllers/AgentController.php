@@ -21,6 +21,7 @@ use Throwable;
 final readonly class AgentController
 {
     public const AUDIT_RETENTION_DAYS = 90;
+    public const DIAGNOSTIC_RETENTION_DAYS = 90;
 
     public function __construct(private RateLimiter $limiter) {}
 
@@ -71,6 +72,8 @@ final readonly class AgentController
             'diagnostics.live' => ['nullable', 'integer', 'min:0'],
             'diagnostics.problems' => ['nullable', 'array', 'max:100'],
             'diagnostics.problems.*.kind' => ['required', 'string', 'max:40'],
+            'diagnostics.problems.*.key' => ['sometimes', 'string', 'max:120'],
+            'diagnostics.problems.*.severity' => ['sometimes', 'string', 'in:warning,error'],
             'diagnostics.problems.*.server' => ['nullable', 'string', 'max:36'],
             'diagnostics.problems.*.guild' => ['nullable', 'string', 'regex:/^\d{1,20}$/'],
             'diagnostics.problems.*.message' => ['required', 'string', 'max:300'],
@@ -81,6 +84,9 @@ final readonly class AgentController
             if (array_key_exists($field, $data)) {
                 $agent->forceFill([$field => $data[$field] === null ? null : json_encode($data[$field], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)])->save();
             }
+        }
+        if (array_key_exists('diagnostics', $data)) {
+            $this->syncDiagnosticHistory($agent, $data['diagnostics']['problems'] ?? []);
         }
         if (array_key_exists('self_server_uuid', $data) && $data['self_server_uuid'] !== $agent->server_uuid) {
             $agent->forceFill(['server_uuid' => $data['self_server_uuid']])->save();
@@ -146,6 +152,10 @@ final readonly class AgentController
         if (Cache::add('pterorelay:audit-prune', true, now()->addHour())) {
             DB::table('ext_pterorelay_audit_logs')->where('created_at', '<', now()->subDays(self::AUDIT_RETENTION_DAYS))->limit(10_000)->delete();
         }
+        if (Cache::add('pterorelay:diagnostic-prune', true, now()->addHour())) {
+            DB::table('ext_pterorelay_diagnostic_events')->whereNotNull('resolved_at')
+                ->where('resolved_at', '<', now()->subDays(self::DIAGNOSTIC_RETENTION_DAYS))->limit(10_000)->delete();
+        }
 
         return new JsonResponse(['ok' => true, 'server_time' => now()->toAtomString()]);
     }
@@ -155,7 +165,7 @@ final readonly class AgentController
         $agent = $this->agent($request);
         // Guilds the bot has left are kept for a while but are unreachable, so they are not handed out.
         $guilds = DB::table('ext_pterorelay_guilds')->where('agent_id', $agent->id)->whereNull('left_at')->get([
-            'id', 'discord_id', 'name', 'locale', 'notification_channel_id', 'integration_channel_id',
+            'id', 'discord_id', 'name', 'locale',
         ]);
         $bindings = DB::table('ext_pterorelay_server_guild as binding')
             ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
@@ -165,12 +175,9 @@ final readonly class AgentController
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
                 'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
-                DB::raw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as chat_channel_id'),
-                DB::raw('COALESCE(binding.notification_channel_id, guild.notification_channel_id) as notification_channel_id'),
-                // Set in the panel before channels and addresses moved to the bot's settings. The agent
-                // copies them once into its config; it never reads them after that.
-                DB::raw('binding.chat_channel_id as legacy_chat_channel_id'),
-                DB::raw('binding.notification_channel_id as legacy_notification_channel_id'),
+                'binding.chat_channel_id', 'binding.notification_channel_id',
+                // Address and mods URL remain legacy local settings; Discord channels are now
+                // exclusively configured per event in binding.event_channels.
                 'binding.address as legacy_address', 'binding.mods_url as legacy_mods_url',
                 'servers.uuid', 'servers.name',
             ])->get()->map(function (object $binding): object {
@@ -179,7 +186,21 @@ final readonly class AgentController
                 $binding->adapter_config = self::decodeJson($binding->adapter_config);
                 $binding->event_colors = self::decodeJson($binding->event_colors);
                 $binding->disabled_features = self::decodeJson($binding->disabled_features) ?? [];
-                $binding->event_channels = self::decodeJson($binding->event_channels);
+                // Migrate old per-server channel columns into the canonical event map.
+                // Guild-wide channel defaults are never consulted.
+                $decodedChannels = self::decodeJson($binding->event_channels);
+                $eventChannels = is_array($decodedChannels) ? $decodedChannels : [];
+                if (!isset($eventChannels['chat']) && $binding->chat_channel_id) {
+                    $eventChannels['chat'] = (string) $binding->chat_channel_id;
+                }
+                $legacyStatusChannel = $eventChannels['server_status'] ?? $binding->notification_channel_id;
+                if ($legacyStatusChannel) {
+                    $eventChannels['server_ready'] ??= (string) $legacyStatusChannel;
+                    $eventChannels['server_stop'] ??= (string) $legacyStatusChannel;
+                }
+                unset($eventChannels['server_status']);
+                $binding->event_channels = $eventChannels !== [] ? $eventChannels : null;
+                unset($binding->chat_channel_id, $binding->notification_channel_id);
                 $binding->event_senders = self::decodeJson($binding->event_senders);
                 $binding->chat_in_options = self::decodeJson($binding->chat_in_options);
                 $binding->chat_enabled = (bool) $binding->chat_enabled;
@@ -491,6 +512,64 @@ final readonly class AgentController
         $key = 'pterorelay:'.$key;
         abort_if($this->limiter->tooManyAttempts($key, $attempts), 429, 'Too many Discord operations.');
         $this->limiter->hit($key, 60);
+    }
+
+
+    /**
+     * Keep one active history row per unchanged problem. Repeated heartbeats update
+     * last_seen_at; disappeared problems are resolved, and later recurrences open
+     * a new row so each occurrence remains visible in history.
+     *
+     * @param array<int,array<string,mixed>> $problems
+     */
+    private function syncDiagnosticHistory(Agent $agent, array $problems): void
+    {
+        $now = now();
+        $current = [];
+        foreach ($problems as $problem) {
+            $severity = ($problem['severity'] ?? (($problem['kind'] ?? '') === 'setup' ? 'warning' : 'error')) === 'warning' ? 'warning' : 'error';
+            $identity = [
+                'kind' => (string) $problem['kind'],
+                'severity' => $severity,
+                'server_uuid' => $problem['server'] ?? null,
+                'guild_id' => $problem['guild'] ?? null,
+                'message' => (string) $problem['message'],
+            ];
+            // A keyed diagnostic keeps its identity when its explanatory message changes.
+            // Unkeyed older agents retain the original message-based fingerprint behavior.
+            $fingerprintData = isset($problem['key']) && $problem['key'] !== ''
+                ? ['key' => (string) $problem['key'], ...array_diff_key($identity, ['message' => true])]
+                : $identity;
+            $fingerprint = hash('sha256', json_encode($fingerprintData, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+            $current[$fingerprint] = $identity;
+        }
+
+        DB::transaction(function () use ($agent, $current, $now): void {
+            $active = DB::table('ext_pterorelay_diagnostic_events')->where('agent_id', $agent->id)
+                ->whereNull('resolved_at')->lockForUpdate()->get()->keyBy('fingerprint');
+
+            foreach ($active as $fingerprint => $event) {
+                if (!array_key_exists($fingerprint, $current)) {
+                    DB::table('ext_pterorelay_diagnostic_events')->where('id', $event->id)->update([
+                        'resolved_at' => $now, 'last_seen_at' => $now,
+                    ]);
+                    continue;
+                }
+
+                DB::table('ext_pterorelay_diagnostic_events')->where('id', $event->id)->update([
+                    'last_seen_at' => $now,
+                    'message' => $current[$fingerprint]['message'],
+                ]);
+                unset($current[$fingerprint]);
+            }
+
+            foreach ($current as $fingerprint => $identity) {
+                DB::table('ext_pterorelay_diagnostic_events')->insert($identity + [
+                    'agent_id' => $agent->id, 'fingerprint' => $fingerprint,
+                    'first_seen_at' => $now, 'last_seen_at' => $now, 'resolved_at' => null,
+                ]);
+            }
+        });
     }
 
     private function agent(Request $request): Agent

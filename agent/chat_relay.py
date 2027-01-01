@@ -91,9 +91,12 @@ class ChatRelay:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    async def post_bot(self, channel: discord.TextChannel, *, text: str | None = None, embed: discord.Embed | None = None) -> None:
+    async def post_bot(
+        self, channel: discord.TextChannel, *, text: str | None = None,
+        embed: discord.Embed | None = None, content_limit: int = 1800,
+    ) -> None:
         """Send as the bot itself, not through the webhook."""
-        content = sanitize(text, 1800) if text else None
+        content = sanitize(text, content_limit) if text else None
         if content or embed is not None:
             await channel.send(content, embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
@@ -140,17 +143,20 @@ class ChatRelay:
         await self._send_as(channel, content=content, username=webhook_username(name), avatar_url=avatar_url)
 
     async def post_plain(
-        self, channel: discord.TextChannel, text: str, *, username: str | None = None, avatar_url: str | None = None,
+        self, channel: discord.TextChannel, text: str, *, username: str | None = None,
+        avatar_url: str | None = None, content_limit: int = 1800,
     ) -> None:
-        content = sanitize(text, 1800)
+        content = sanitize(text, content_limit)
         if content:
             await self._send_as(channel, content=content, username=username, avatar_url=avatar_url)
 
     async def post_embed(
-        self, channel: discord.TextChannel, embed: discord.Embed, *, username: str | None = None,
-        avatar_url: str | None = None,
+        self, channel: discord.TextChannel, embed: discord.Embed, *, text: str | None = None,
+        username: str | None = None, avatar_url: str | None = None, content_limit: int = 1800,
     ) -> None:
-        await self._send_as(channel, embed=embed, username=username, avatar_url=avatar_url)
+        """Send an embed with optional accompanying message content."""
+        content = sanitize(text, content_limit) if text else None
+        await self._send_as(channel, content=content, embed=embed, username=username, avatar_url=avatar_url)
 
     async def post_event(self, channel: discord.TextChannel, text: str, color: int) -> None:
         await channel.send(

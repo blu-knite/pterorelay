@@ -1,17 +1,27 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { EventOutputEditor, type EventOutput } from '../components/EventOutputEditor';
+import { parseSetup, serializeSetup } from './setupTransfer';
 import { Button, ServerContentBlock, Spinner, http, httpErrorToHuman, toast, useCurrentServerRequired, useExtensionTranslation } from '@pterodactyl/sdk';
 
 type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
 type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'death' | 'server_ready' | 'server_stop';
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
-type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{ id: string; name: string; enabled: boolean; pattern: string; message: string; format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification'; color?: string; cooldown?: number; priority?: number }> };
-type EventStyle = { title?: string; color?: string; footer?: string; thumbnail?: string; fields?: { name: string; value: string; inline?: boolean }[] };
+type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{
+    id: string; name: string; enabled: boolean; pattern: string; message?: string;
+    format?: 'plain' | 'embed' | 'webhook';
+    color?: string; cooldown?: number; priority?: number; remove?: boolean; embed_style?: EventStyle;
+    webhook?: { name?: string; icon?: string }; output?: EventOutput;
+}> };
+type EmbedField = { name: string; value: string; inline?: boolean };
+type EventStyle = { pattern?: string; title?: string; color?: string; footer?: string; footer_icon?: string; thumbnail?: string; author_name?: string; author_icon?: string; fields?: EmbedField[]; output?: EventOutput };
 type AdapterConfig = { out?: OutConfig; in?: InConfig; avatar_url?: string | null; events?: Record<string, EventStyle>; chat_pattern?: string };
 type PresetStatus = 'verified' | 'likely' | 'unverified';
 type AdapterEvent = {
-    id: string; enabled?: boolean; embed: boolean; message?: string | null;
+    id: string; pattern?: string; enabled?: boolean; embed: boolean; message?: string | null;
     embed_style?: EventStyle | null;
     webhook?: { name?: string; icon?: string } | null;
+    /** Canonical preset output; legacy fields above remain for older agent bundles. */
+    output?: EventOutput;
 };
 type Adapter = { id: string; name: string; notes?: string; status?: PresetStatus | null; capabilities: string[]; defaults: AdapterConfig; events?: AdapterEvent[] };
 const STATUS_TEXT: Record<PresetStatus, string> = {
@@ -24,11 +34,9 @@ type Binding = {
     id: number; guild_name: string;
     available_channels: Channel[]; adapters: Adapter[]; game_adapter: string | null;
     adapter_config: AdapterConfig | null; event_colors: Partial<Record<EventKey, string>> | null;
-    chat_enabled: boolean; integration_channel_id: string | null;
-    /** Chat channels other relaying servers of this Discord server use; ids only. */
-    used_channels?: string[];
+    chat_enabled: boolean;
     disabled_features: string[];
-    /** Discord channel per module event; a missing event uses the chat channel. */
+    /** Discord channel per event or custom trigger ID. Missing channels disable delivery for that event. */
     event_channels?: Record<string, string> | null;
     /** Per event: sent by a webhook with this name and icon. Missing means the bot. */
     event_senders?: Record<string, EventSender> | null;
@@ -55,35 +63,34 @@ const EVENT_DEFAULTS: Record<EventKey, string> = {
 /** The modules shown as cards. Only modules the game supports are shown; a module's toggle is its feature. */
 type ModuleDef = {
     feature: string; title: string; description: string;
-    colors: EventKey[]; channels: { key: string; label: string }[]; note?: string; senders?: boolean; chatIn?: boolean;
+    channels: { key: string; label: string }[]; note?: string; chatIn?: boolean;
 };
 type EventSender = { mode?: 'bot' | 'webhook'; name?: string; icon?: string };
-type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot' | 'named'; template: string; title: string; color: string; name: string; icon: string };
+type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot' | 'named'; template: string; title: string; color: string; name: string; icon: string;
+    author_name?: string; author_icon?: string; footer?: string; footer_icon?: string; thumbnail?: string; fields?: EmbedField[] };
 const MODULES: ModuleDef[] = [
-    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
-        colors: [], channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
+    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the channel assigned to the Game chat event into the game.',
+        channels: [] },
     { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.",
-        colors: [], channels: [], note: 'Uses the chat channel set under Discord → game.', chatIn: true },
+        channels: [], note: 'Uses the chat channel set under Discord → game.', chatIn: true },
     { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.',
-        colors: ['join', 'leave'], senders: true, channels: [{ key: 'join', label: 'Join channel' }, { key: 'leave', label: 'Leave channel' }] },
+        channels: [{ key: 'join', label: 'Join channel' }, { key: 'leave', label: 'Leave channel' }] },
     { feature: 'death', title: 'Deaths', description: 'Post when a player dies.',
-        colors: ['death'], senders: true, channels: [{ key: 'death', label: 'Death channel' }] },
+        channels: [{ key: 'death', label: 'Death channel' }] },
     { feature: 'advancements', title: 'Advancements', description: 'Post achievements and advancements.',
-        colors: ['advancement'], senders: true, channels: [{ key: 'advancement', label: 'Advancement channel' }] },
+        channels: [{ key: 'advancement', label: 'Advancement channel' }] },
     { feature: 'server_messages', title: 'Server messages', description: 'Post broadcasts and messages from the server.',
-        colors: ['broadcast'], senders: true, channels: [{ key: 'broadcast', label: 'Broadcast channel' }] },
+        channels: [{ key: 'broadcast', label: 'Broadcast channel' }] },
     { feature: 'server_status', title: 'Server start / stop', description: 'Post when the server starts, stops or crashes.',
-        colors: ['server'], senders: true, channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
+        channels: [{ key: 'server_status', label: 'Start / stop channel' }] },
 ];
-function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn }: {
+function ModuleCard({ module, enabled, disabled, onToggle, channels, channelValues, onChannel, outTemplate, onOutTemplate }: {
     module: ModuleDef; enabled: boolean; disabled?: boolean; onToggle: () => void;
-    colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
-    chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
+    outTemplate?: string; onOutTemplate?: (value: string) => void;
 }) {
-    const hasOptions = module.colors.length > 0 || module.channels.length > 0 || Boolean(module.chatIn);
+    const hasOptions = module.channels.length > 0 || Boolean(module.chatIn);
     return (
         <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
             <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
@@ -95,51 +102,30 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
                 </button>
             </div>
             <p className="prelay:text-sm prelay:text-muted-foreground">{module.description}</p>
+            {module.feature === 'chat_out' && onOutTemplate && (
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Pattern sent to the game</span>
+                    <input className={fieldClass} disabled={disabled} maxLength={1000} value={outTemplate ?? ''} onChange={(change) => onOutTemplate(change.target.value)} />
+                    <span className="prelay:text-xs prelay:text-muted-foreground">{'Fields: {username}, {content}, {author}, {message}, {label}, {role}, {line}. Empty uses the preset\'s.'}</span>
+                </label>
+            )}
             <details className="prelay:text-sm">
                 <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
                 <div className="prelay:mt-3 prelay:grid prelay:gap-3">
                     {module.channels.map(({ key, label }) => {
                         const value = channelValues[key] ?? '';
-                        const sender = senders[key] ?? {};
                         return (
                             <div key={key} className="prelay:grid prelay:gap-2">
                                 <label className="prelay:grid prelay:gap-1">
                                     <span className="prelay:text-muted-foreground">{label}</span>
                                     <select className={fieldClass} value={value} disabled={disabled} onChange={(event) => onChannel(key, event.target.value)}>
-                                        <option value="">Default (chat channel)</option>
+                                        <option value="">Select a channel</option>
                                         {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
                                     </select>
                                 </label>
-                                {module.senders && (
-                                    <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                                        <label className="prelay:grid prelay:gap-1">
-                                            <span className="prelay:text-muted-foreground">Sent as</span>
-                                            <select className={fieldClass} value={sender.mode ?? 'bot'} disabled={disabled}
-                                                onChange={(event) => onSender(key, { mode: event.target.value as 'bot' | 'webhook' })}>
-                                                <option value="bot">Bot</option>
-                                                <option value="webhook">Webhook (name and icon)</option>
-                                            </select>
-                                        </label>
-                                        {sender.mode === 'webhook' && (
-                                            <>
-                                                <input className={fieldClass} disabled={disabled} maxLength={80} placeholder="Name (blank uses the server name)"
-                                                    value={sender.name ?? ''} onChange={(event) => onSender(key, { name: event.target.value })} />
-                                                <input className={fieldClass} disabled={disabled} maxLength={500} placeholder="Icon URL (https, optional)"
-                                                    value={sender.icon ?? ''} onChange={(event) => onSender(key, { icon: event.target.value })} />
-                                            </>
-                                        )}
-                                    </div>
-                                )}
                             </div>
                         );
                     })}
-                    {module.chatIn && <ChatInOptionsBlock chatIn={chatIn} onChatIn={onChatIn} disabled={disabled} />}
-                    {module.colors.map((key) => (
-                        <label key={key} className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
-                            <input type="color" disabled={disabled} value={colors[key]} onChange={(event) => onColor(key, event.target.value.toUpperCase())} />
-                            {key} colour
-                        </label>
-                    ))}
                     {!hasOptions && <span className="prelay:text-muted-foreground">{module.note ?? 'No other settings for this module.'}</span>}
                 </div>
             </details>
@@ -147,7 +133,7 @@ function ModuleCard({ module, enabled, disabled, onToggle, colors, onColor, chan
     );
 }
 
-/** Built-in events share the colour settings of the event colours. */
+/** Maps built-in events to legacy colour keys during migration to canonical outputs. */
 const BUILTIN_COLOR: Record<string, EventKey> = {
     join: 'join', leave: 'leave', death: 'death', advancement: 'advancement', broadcast: 'broadcast',
     server_ready: 'server', server_stop: 'server',
@@ -157,195 +143,237 @@ function humanEventName(id: string): string {
     return id.split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
-function ChatInOptionsBlock({ chatIn, onChatIn, disabled }: {
-    chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void; disabled?: boolean;
+type CustomTrigger = {
+    id: string; name: string; enabled: boolean; pattern: string; message?: string;
+    format?: 'plain' | 'embed' | 'webhook';
+    color?: string; cooldown?: number; priority?: number; remove?: boolean;
+    embed_style?: EventStyle; webhook?: { name?: string; icon?: string }; output?: EventOutput;
+};
+
+function mergeCustomTriggers(base: unknown, overrides: unknown): CustomTrigger[] {
+    const order: string[] = [];
+    const byId = new Map<string, CustomTrigger>();
+    for (const item of Array.isArray(base) ? base : []) {
+        if (!item || typeof item !== 'object' || typeof (item as CustomTrigger).id !== 'string') continue;
+        const trigger = item as CustomTrigger;
+        if (!byId.has(trigger.id)) order.push(trigger.id);
+        byId.set(trigger.id, trigger);
+    }
+    for (const item of Array.isArray(overrides) ? overrides : []) {
+        if (!item || typeof item !== 'object' || typeof (item as CustomTrigger).id !== 'string') continue;
+        const trigger = item as CustomTrigger;
+        if (trigger.remove === true) {
+            byId.delete(trigger.id);
+            const index = order.indexOf(trigger.id);
+            if (index >= 0) order.splice(index, 1);
+        } else if (byId.has(trigger.id)) {
+            const existing = byId.get(trigger.id);
+            if (existing) byId.set(trigger.id, { ...existing, ...trigger });
+        } else {
+            order.push(trigger.id);
+            byId.set(trigger.id, trigger);
+        }
+    }
+    return order.map((id) => byId.get(id)).filter((item): item is CustomTrigger => Boolean(item));
+}
+
+function customTriggerOutput(trigger: CustomTrigger): EventOutput {
+    if (trigger.output) return trigger.output;
+    const style = trigger.embed_style ?? {};
+    const webhook = trigger.webhook ?? {};
+    const format = trigger.format === 'embed' ? 'embed' : 'plain';
+    const sender = trigger.format === 'webhook' || Object.keys(webhook).length > 0
+        ? { mode: 'webhook' as const, ...((webhook.name || (trigger.format === 'webhook' ? trigger.name : '')) ? { name: webhook.name || trigger.name } : {}),
+            ...(webhook.icon ? { avatar_url: webhook.icon } : {}) }
+        : { mode: 'bot' as const };
+    if (format === 'plain') return { format, message: { content: trigger.message ?? '{line}' }, sender };
+    return {
+        format,
+        message: { content: trigger.message ?? '{line}' },
+        embed: {
+            color: trigger.color ?? style.color ?? '#5865F2',
+            title: style.title,
+            description: trigger.message ?? '{line}',
+            ...(style.author_name || style.author_icon ? { author: { name: style.author_name, icon_url: style.author_icon } } : {}),
+            ...(style.fields?.length ? { fields: style.fields } : {}),
+            ...(style.thumbnail ? { thumbnail: style.thumbnail } : {}),
+            ...(style.footer || style.footer_icon ? { footer: { text: style.footer, icon_url: style.footer_icon } } : {}),
+        },
+        sender,
+    };
+}
+
+/** Keep compatibility fields aligned whenever the canonical editor changes a trigger output. */
+function syncCustomTriggerOutput(trigger: CustomTrigger, output: EventOutput): CustomTrigger {
+    const embed = output.embed ?? {};
+    const sender = output.sender ?? { mode: 'bot' as const };
+    const style: EventStyle = {
+        ...(embed.title ? { title: embed.title } : {}),
+        ...(embed.color ? { color: embed.color } : {}),
+        ...(embed.thumbnail ? { thumbnail: embed.thumbnail } : {}),
+        ...(embed.fields?.length ? { fields: embed.fields } : {}),
+        ...(embed.author?.name ? { author_name: embed.author.name } : {}),
+        ...(embed.author?.icon_url ? { author_icon: embed.author.icon_url } : {}),
+        ...(embed.footer?.text ? { footer: embed.footer.text } : {}),
+        ...(embed.footer?.icon_url ? { footer_icon: embed.footer.icon_url } : {}),
+    };
+    return {
+        ...trigger,
+        output,
+        message: output.message?.content ?? (output.format === 'embed' ? embed.description ?? '' : ''),
+        format: sender.mode === 'webhook' ? 'webhook' : output.format,
+        ...(embed.color ? { color: embed.color } : {}),
+        embed_style: output.format === 'embed' ? style : {},
+        webhook: sender.mode === 'webhook'
+            ? { ...(sender.name ? { name: sender.name } : {}), ...(sender.avatar_url ? { icon: sender.avatar_url } : {}) }
+            : {},
+    };
+}
+
+/** Canonical output wins when loading old trigger objects that contain conflicting legacy fields. */
+function normalizeCustomTrigger(trigger: CustomTrigger): CustomTrigger {
+    // Older exports stored a chat/notification destination. Channel routing now lives in
+    // event_channels under the trigger ID, so discard that obsolete field on load/save.
+    const normalized = { ...trigger } as CustomTrigger & { destination?: unknown };
+    delete normalized.destination;
+    return normalized.output ? syncCustomTriggerOutput(normalized, normalized.output) : normalized;
+}
+
+function CustomTriggersEditor({ value, onChange, disabled, channels, channelValues, onChannel }: {
+    value: string; onChange: (value: string) => void; disabled?: boolean;
+    channels: { discord_id: string; name: string; can_send: boolean }[];
+    channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
 }) {
-    return (
-        <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-            <label className="prelay:grid prelay:gap-1">
-                <span className="prelay:text-muted-foreground">Sent as</span>
-                <select className={fieldClass} value={chatIn.sender} disabled={disabled} onChange={(change) => onChatIn({ sender: change.target.value as 'webhook' | 'bot' | 'named' })}>
-                    <option value="webhook">Webhook (player's name and avatar)</option>
-                    <option value="bot">Bot</option>
-                    <option value="named">Webhook with name and icon</option>
-                </select>
-            </label>
-            {chatIn.sender === 'named' && (
-                <>
-                    <label className="prelay:grid prelay:gap-1">
-                        <span className="prelay:text-muted-foreground">Name</span>
-                        <input className={fieldClass} disabled={disabled} maxLength={80} value={chatIn.name} onChange={(change) => onChatIn({ name: change.target.value })} />
+    let triggers: CustomTrigger[] = [];
+    let parseError = '';
+    try {
+        const parsed: unknown = JSON.parse(value || '[]');
+        if (!Array.isArray(parsed)) throw new Error('Custom triggers must be a JSON array.');
+        triggers = parsed.filter((item): item is CustomTrigger => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+                .map(normalizeCustomTrigger);
+    } catch (error) {
+        parseError = (error as Error).message;
+    }
+    const update = (next: CustomTrigger[]) => onChange(JSON.stringify(next, null, 2));
+    const patch = (index: number, values: Partial<CustomTrigger>) =>
+        update(triggers.map((trigger, position) => position === index ? { ...trigger, ...values } : trigger));
+    const changeId = (index: number, nextId: string) => {
+        const previousId = triggers[index]?.id;
+        if (previousId && previousId !== nextId && channelValues[previousId]) {
+            onChannel(previousId, '');
+            onChannel(nextId, channelValues[previousId]);
+        }
+        patch(index, { id: nextId });
+    };
+    return <div className="prelay:grid prelay:gap-3">
+        {parseError ? <div className="prelay:grid prelay:gap-2">
+            <p className="prelay:text-sm prelay:text-destructive">Invalid trigger JSON: {parseError}. Fix it below before editing triggers.</p>
+            <textarea className={monoClass + ' prelay:min-h-48 prelay:py-2'} value={value} disabled={disabled}
+                onChange={(event) => onChange(event.target.value)} spellCheck={false} />
+        </div> : <>
+            {triggers.map((trigger, index) => <details key={trigger.id || index} className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-3">
+                <summary className="prelay:cursor-pointer prelay:font-medium">{trigger.name || trigger.id || `Trigger ${index + 1}`}{trigger.enabled === false ? ' · disabled' : ''}</summary>
+                <div className="prelay:grid prelay:gap-2">
+                    <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
+                        <label className="prelay:grid prelay:gap-1">ID
+                            <input className={fieldClass} maxLength={64} disabled={disabled} value={trigger.id ?? ''} onChange={(event) => changeId(index, event.target.value)} />
+                        </label>
+                        <label className="prelay:grid prelay:gap-1">Event name
+                            <input className={fieldClass} maxLength={80} disabled={disabled} value={trigger.name ?? ''} onChange={(event) => patch(index, { name: event.target.value })} />
+                        </label>
+                    </div>
+                    <label className="prelay:grid prelay:gap-1">Console pattern
+                        <input className={monoClass} maxLength={500} disabled={disabled} value={trigger.pattern ?? ''} onChange={(event) => patch(index, { pattern: event.target.value })} />
                     </label>
-                    <label className="prelay:grid prelay:gap-1">
-                        <span className="prelay:text-muted-foreground">Icon URL (https)</span>
-                        <input className={fieldClass} disabled={disabled} maxLength={500} value={chatIn.icon} onChange={(change) => onChatIn({ icon: change.target.value })} />
+                    <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
+                        <label className="prelay:flex prelay:items-center prelay:gap-2">
+                            <input type="checkbox" disabled={disabled} checked={trigger.enabled !== false} onChange={(event) => patch(index, { enabled: event.target.checked })} /> Enabled
+                        </label>
+                        <label className="prelay:grid prelay:gap-1">Cooldown (seconds)
+                            <input className={fieldClass} type="number" min={0} max={3600} disabled={disabled} value={trigger.cooldown ?? 0} onChange={(event) => patch(index, { cooldown: Number(event.target.value) })} />
+                        </label>
+                    </div>
+                    <label className="prelay:grid prelay:gap-1">Discord channel
+                        <select className={fieldClass} value={channelValues[trigger.id] ?? ''} disabled={disabled}
+                            onChange={(event) => onChannel(trigger.id, event.target.value)}>
+                            <option value="">Select a channel</option>
+                            {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                        </select>
                     </label>
-                </>
-            )}
-            <label className="prelay:grid prelay:gap-1">
-                <span className="prelay:text-muted-foreground">Format</span>
-                <select className={fieldClass} value={chatIn.format} disabled={disabled} onChange={(event) => onChatIn({ format: event.target.value as 'plain' | 'embed' })}>
-                    <option value="plain">Plain message</option>
-                    <option value="embed">Embed</option>
-                </select>
-            </label>
-            {chatIn.format === 'embed' && (
-                <>
-                    <label className="prelay:grid prelay:gap-1">
-                        <span className="prelay:text-muted-foreground">Embed title (optional)</span>
-                        <input className={fieldClass} disabled={disabled} maxLength={256} value={chatIn.title} onChange={(event) => onChatIn({ title: event.target.value })} />
+                    <label className="prelay:grid prelay:gap-1">Priority (-100 to 100)
+                        <input className={fieldClass} type="number" min={-100} max={100} disabled={disabled} value={trigger.priority ?? 0} onChange={(event) => patch(index, { priority: Number(event.target.value) })} />
                     </label>
-                    <label className="prelay:flex prelay:items-center prelay:gap-2">
-                        <input type="color" disabled={disabled} value={chatIn.color} onChange={(event) => onChatIn({ color: event.target.value.toUpperCase() })} />
-                        Embed colour
-                    </label>
-                </>
-            )}
-            <label className="prelay:grid prelay:gap-1">
-                <span className="prelay:text-muted-foreground">Message template</span>
-                <input className={fieldClass} disabled={disabled} maxLength={500} value={chatIn.template} onChange={(event) => onChatIn({ template: event.target.value })} />
-                <span className="prelay:text-xs prelay:text-muted-foreground">Fields: {'{player}'}, {'{message}'} (required), {'{server}'}, {'{rank}'}. Player names and messages are escaped.</span>
-            </label>
-        </div>
-    );
+                    <EventOutputEditor value={customTriggerOutput(trigger)} disabled={disabled}
+                        onChange={(output) => patch(index, syncCustomTriggerOutput(trigger, output))} />
+                    <button type="button" disabled={disabled} className="prelay:w-fit prelay:text-sm prelay:text-destructive prelay:underline"
+                        onClick={() => { onChannel(trigger.id, ''); update(triggers.filter((_, position) => position !== index)); }}>Remove trigger</button>
+                </div>
+            </details>)}
+            <button type="button" disabled={disabled || triggers.length >= 50} className="prelay:w-fit prelay:text-sm prelay:underline"
+                onClick={() => update([...triggers, {
+                    id: `custom-${Date.now()}`, name: 'Custom event', enabled: true, pattern: '<{player}> {message}',
+                    message: '{line}', format: 'plain', cooldown: 0, priority: 0,
+                    output: { format: 'plain', message: { content: '{line}' }, sender: { mode: 'bot' } },
+                }])}>Add custom trigger</button>
+            <details className="prelay:text-sm">
+                <summary className="prelay:w-fit prelay:cursor-pointer prelay:underline">Advanced: edit raw trigger JSON</summary>
+                <textarea className={monoClass + ' prelay:min-h-48 prelay:py-2'} value={value} disabled={disabled}
+                    onChange={(event) => onChange(event.target.value)} spellCheck={false} />
+            </details>
+        </>}
+        <span className="prelay:text-xs prelay:text-muted-foreground">Patterns support templates, alternatives with ||, and regular expressions prefixed by ^ or re:. Output placeholders include {'{player}'}, {'{message}'}, {'{line}'}, {'{server}'}, numbered captures, and named captures.</span>
+    </div>;
 }
 
 /** One card per event of the game's preset: its switch, its format (from the preset), and its options. */
-function EventCard({ event, enabled, disabled, onToggle, colors, onColor, channels, channelValues, onChannel, senders, onSender, chatIn, onChatIn, style, overridden, onStyle, onStyleReset, chatPattern, onChatPattern }: {
+function EventTriggerRow({ event, enabled, disabled, onToggle, channels, channelValues, onChannel, style, output, onOutput, onPattern, overridden, chatPattern, onChatPattern }: {
     event: AdapterEvent; enabled: boolean; disabled?: boolean; onToggle: () => void;
-    colors: Record<EventKey, string>; onColor: (key: EventKey, value: string) => void;
     channels: { discord_id: string; name: string; can_send: boolean }[];
     channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
-    senders: Record<string, EventSender>; onSender: (key: string, patch: EventSender) => void;
-    chatIn: ChatInOptions; onChatIn: (patch: Partial<ChatInOptions>) => void;
-    style: EventStyle; overridden: boolean; onStyle: (patch: EventStyle) => void; onStyleReset: () => void;
+    style: EventStyle; output: EventOutput; onOutput: (value: EventOutput) => void; onPattern: (value: string) => void; overridden: boolean;
     chatPattern: string; onChatPattern: (value: string) => void;
 }) {
     const isChat = event.id === 'chat';
-    const colorKey = BUILTIN_COLOR[event.id];
     const value = channelValues[event.id] ?? '';
-    const sender = senders[event.id] ?? {};
-    const title = style.title || humanEventName(event.id);
-    const channelName = value && channels.some((channel) => channel.discord_id === value)
-        ? channels.find((channel) => channel.discord_id === value)?.name : 'chat channel';
-    const senderMode = sender.mode ?? (event.webhook ? 'webhook' : 'bot');
-    const summary = [isChat ? 'Game chat' : event.embed ? 'Embed' : 'Plain message', channelName ?? 'chat channel', isChat ? (chatIn.sender === 'bot' ? 'Bot' : chatIn.sender === 'named' ? (chatIn.name || 'Named webhook') : 'Player identity') : senderMode === 'webhook' ? 'Webhook' : 'Bot'].join(' · ');
-    const fields = style.fields ?? [];
-    const setField = (index: number, patch: Partial<{ name: string; value: string; inline: boolean }>) =>
-        onStyle({ fields: fields.map((field, position) => (position === index ? { ...field, ...patch } : field)) });
+    const title = output.embed?.title || style.title || humanEventName(event.id);
+    const channelName = value ? channels.find((channel) => channel.discord_id === value)?.name ?? 'Unknown channel' : 'No channel selected';
+    const summary = [isChat ? 'Game chat' : output.format === 'embed' ? 'Embed' : 'Plain message', channelName,
+        output.sender?.mode === 'webhook' ? (output.sender.name || (isChat ? 'Player identity' : 'Webhook')) : 'Bot'].join(' · ');
     return (
-        <div className="prelay:grid prelay:content-start prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-background prelay:p-4">
-            <div className="prelay:flex prelay:items-center prelay:justify-between prelay:gap-3">
-                <div className="prelay:grid">
-                    <h4 className="prelay:font-semibold prelay:text-foreground">{title}</h4>
+        <details className="prelay:border-b prelay:border-border">
+            <summary className="prelay:flex prelay:cursor-pointer prelay:list-none prelay:items-center prelay:justify-between prelay:gap-3 prelay:py-3">
+                <span className="prelay:grid prelay:gap-0.5">
+                    <span className="prelay:font-medium">{title}</span>
                     <span className="prelay:text-xs prelay:text-muted-foreground">{summary}{overridden ? ' · edited for this server' : ''}</span>
-                </div>
-                <button type="button" role="switch" aria-checked={enabled} aria-label={`${title}: ${enabled ? 'on' : 'off'}`}
-                    onClick={onToggle} disabled={disabled}
-                    className={`prelay:relative prelay:h-6 prelay:w-11 prelay:shrink-0 prelay:rounded-full prelay:transition ${enabled ? 'prelay:bg-emerald-500' : 'prelay:bg-muted-foreground/40'}`}>
-                    <span className={`prelay:absolute prelay:left-0.5 prelay:top-0.5 prelay:h-5 prelay:w-5 prelay:rounded-full prelay:bg-white prelay:transition ${enabled ? 'prelay:translate-x-5' : ''}`} />
-                </button>
+                </span>
+                <span className="prelay:text-xs prelay:text-muted-foreground">Configure</span>
+            </summary>
+            <div className="prelay:grid prelay:gap-3 prelay:pb-4">
+                <label className="prelay:flex prelay:items-center prelay:gap-2 prelay:text-sm">
+                    <input type="checkbox" disabled={disabled} checked={enabled} onChange={onToggle} /> Enabled
+                </label>
+                {event.message && <p className="prelay:text-sm prelay:text-muted-foreground">{event.message}</p>}
+                {!isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Console pattern</span>
+                    <input className={monoClass} maxLength={500} disabled={disabled}
+                        value={style.pattern ?? event.pattern ?? ''}
+                        onChange={(change) => onPattern(change.target.value)} />
+                </label>}
+                <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Discord channel</span>
+                    <select className={fieldClass} value={value} disabled={disabled} onChange={(change) => onChannel(event.id, change.target.value)}>
+                        <option value="">Select a channel</option>
+                        {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                    </select>
+                </label>
+                {isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                    <span className="prelay:text-muted-foreground">Chat pattern (empty uses the preset's)</span>
+                    <input className={fieldClass} disabled={disabled} maxLength={500} value={chatPattern} onChange={(change) => onChatPattern(change.target.value)} />
+                    <span className="prelay:text-xs prelay:text-muted-foreground">{'Must capture (?P<player>…) and (?P<message>…). Colour codes are removed before matching; lines with (Terrorist), (Counter-Terrorist) or (Spectator) are skipped in the preset.'}</span>
+                </label>}
             </div>
-            {event.message && <p className="prelay:text-sm prelay:text-muted-foreground">{event.message}</p>}
-            <details className="prelay:text-sm">
-                <summary className="prelay:w-fit prelay:cursor-pointer prelay:select-none prelay:font-medium prelay:text-foreground">Other settings</summary>
-                <div className="prelay:mt-3 prelay:grid prelay:gap-3">
-                    {event.embed && !isChat && (
-                        <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                            <span className="prelay:text-muted-foreground">Embed</span>
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Title</span>
-                                <input className={fieldClass} disabled={disabled} maxLength={256} value={style.title ?? ''} onChange={(change) => onStyle({ title: change.target.value })} />
-                            </label>
-                            <label className="prelay:flex prelay:items-center prelay:gap-2">
-                                <input type="color" disabled={disabled} value={style.color ?? '#5865F2'} onChange={(change) => onStyle({ color: change.target.value.toUpperCase() })} />
-                                Colour
-                            </label>
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Footer</span>
-                                <input className={fieldClass} disabled={disabled} maxLength={256} value={style.footer ?? ''} onChange={(change) => onStyle({ footer: change.target.value })} />
-                            </label>
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Thumbnail URL (https, optional)</span>
-                                <input className={fieldClass} disabled={disabled} maxLength={500} value={style.thumbnail ?? ''} onChange={(change) => onStyle({ thumbnail: change.target.value })} />
-                            </label>
-                            <div className="prelay:grid prelay:gap-2">
-                                <span className="prelay:text-muted-foreground">Fields</span>
-                                {fields.map((field, index) => (
-                                    <div key={index} className="prelay:grid prelay:gap-1 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                                        <input className={fieldClass} disabled={disabled} maxLength={256} placeholder="Name" value={field.name}
-                                            onChange={(change) => setField(index, { name: change.target.value })} />
-                                        <input className={fieldClass} disabled={disabled} maxLength={1024} placeholder="Value, for example {map}" value={field.value}
-                                            onChange={(change) => setField(index, { value: change.target.value })} />
-                                        <label className="prelay:flex prelay:items-center prelay:gap-2">
-                                            <input type="checkbox" disabled={disabled} checked={Boolean(field.inline)} onChange={(change) => setField(index, { inline: change.target.checked })} />
-                                            Inline
-                                        </label>
-                                        <button type="button" disabled={disabled} className="prelay:w-fit prelay:underline"
-                                            onClick={() => onStyle({ fields: fields.filter((_, position) => position !== index) })}>Remove field</button>
-                                    </div>
-                                ))}
-                                <button type="button" disabled={disabled || fields.length >= 25} className="prelay:w-fit prelay:underline"
-                                    onClick={() => onStyle({ fields: [...fields, { name: 'Field', value: '{message}', inline: false }] })}>Add field</button>
-                            </div>
-                            <span className="prelay:text-xs prelay:text-muted-foreground">Placeholders are filled from the event's pattern, for example {'{map}'}.</span>
-                            {overridden && (
-                                <button type="button" disabled={disabled} className="prelay:w-fit prelay:underline" onClick={onStyleReset}>Reset to the preset's embed</button>
-                            )}
-                        </div>
-                    )}
-                    {event.embed && isChat && (
-                        <span className="prelay:text-muted-foreground">Game chat uses the Game to Discord options below.</span>
-                    )}
-                    {event.webhook && (
-                        <span className="prelay:text-muted-foreground">Webhook (from the preset): {event.webhook.name ?? 'default name'}{event.webhook.icon ? ', with icon' : ''}</span>
-                    )}
-                    {!isChat && (
-                        <label className="prelay:grid prelay:gap-1">
-                            <span className="prelay:text-muted-foreground">Channel</span>
-                            <select className={fieldClass} value={value} disabled={disabled} onChange={(change) => onChannel(event.id, change.target.value)}>
-                                <option value="">Default (chat channel)</option>
-                                {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
-                            </select>
-                        </label>
-                    )}
-                    {!isChat && (
-                        <div className="prelay:grid prelay:gap-2 prelay:rounded-md prelay:border prelay:border-border prelay:p-2">
-                            <label className="prelay:grid prelay:gap-1">
-                                <span className="prelay:text-muted-foreground">Sent as</span>
-                                <select className={fieldClass} value={sender.mode ?? (event.webhook ? 'webhook' : 'bot')} disabled={disabled}
-                                    onChange={(change) => onSender(event.id, { mode: change.target.value as 'bot' | 'webhook' })}>
-                                    <option value="bot">Bot</option>
-                                    <option value="webhook">Webhook (name and icon)</option>
-                                </select>
-                            </label>
-                            {sender.mode === 'webhook' && (
-                                <>
-                                    <input className={fieldClass} disabled={disabled} maxLength={80} placeholder="Name (blank uses the server name)"
-                                        value={sender.name ?? ''} onChange={(change) => onSender(event.id, { name: change.target.value })} />
-                                    <input className={fieldClass} disabled={disabled} maxLength={500} placeholder="Icon URL (https, optional)"
-                                        value={sender.icon ?? ''} onChange={(change) => onSender(event.id, { icon: change.target.value })} />
-                                </>
-                            )}
-                        </div>
-                    )}
-                    {colorKey && event.embed && (
-                        <label className="prelay:flex prelay:items-center prelay:gap-2 prelay:capitalize">
-                            <input type="color" disabled={disabled} value={colors[colorKey]} onChange={(change) => onColor(colorKey, change.target.value.toUpperCase())} />
-                            {colorKey} colour
-                        </label>
-                    )}
-                    {isChat && (
-                        <label className="prelay:grid prelay:gap-1">
-                            <span className="prelay:text-muted-foreground">Chat pattern (empty uses the preset's)</span>
-                            <input className={fieldClass} disabled={disabled} maxLength={500} value={chatPattern} onChange={(change) => onChatPattern(change.target.value)} />
-                            <span className="prelay:text-xs prelay:text-muted-foreground">{'Must capture (?P<player>…) and (?P<message>…). Colour codes are removed before matching; lines with (Terrorist), (Counter-Terrorist) or (Spectator) are skipped in the preset.'}</span>
-                        </label>
-                    )}
-                    {isChat && <ChatInOptionsBlock chatIn={chatIn} onChatIn={onChatIn} disabled={disabled} />}
-                </div>
-            </details>
-        </div>
+        </details>
     );
 }
 
@@ -471,15 +499,93 @@ function advancedFrom(defaults: AdapterConfig, overrides: AdapterConfig | null):
         line_prefix: input.line_prefix ?? '',
         patterns: Object.fromEntries(PATTERN_KEYS.map((key) => [key, patterns[key] ?? ''])) as Record<PatternKey, string>,
         ignore: (input.ignore ?? []).join('\n'),
-        custom_triggers: JSON.stringify(input.custom_triggers ?? [], null, 2),
+        custom_triggers: JSON.stringify(mergeCustomTriggers(defaults.in?.custom_triggers, overrides?.in?.custom_triggers), null, 2),
         avatar_url: (overrides?.avatar_url ?? defaults.avatar_url) ?? '',
     };
 }
 
 /** Only the fields that differ from the preset are stored as overrides. */
+function effectiveOutput(event: AdapterEvent, style: EventStyle, legacySender?: EventSender): EventOutput {
+    if (style.output) return style.output;
+    if (event.output) return event.output;
+    const mode = legacySender?.mode ?? (event.webhook ? 'webhook' : 'bot');
+    const output: EventOutput = {
+        format: event.embed ? 'embed' : 'plain',
+        message: { content: event.message ?? '' },
+        sender: mode === 'webhook'
+            ? { mode, ...(legacySender?.name || event.webhook?.name ? { name: legacySender?.name ?? event.webhook?.name } : {}),
+                ...(legacySender?.icon || event.webhook?.icon ? { avatar_url: legacySender?.icon ?? event.webhook?.icon } : {}) }
+            : { mode: 'bot' },
+    };
+    if (event.embed) {
+        output.embed = {
+            color: style.color ?? '#5865F2',
+            title: style.title,
+            description: event.message ?? '',
+            ...(style.author_name || style.author_icon ? { author: { name: style.author_name, icon_url: style.author_icon } } : {}),
+            ...(style.fields ? { fields: style.fields } : {}),
+            ...(style.thumbnail ? { thumbnail: style.thumbnail } : {}),
+            ...(style.footer || style.footer_icon ? { footer: { text: style.footer, icon_url: style.footer_icon } } : {}),
+        };
+    }
+    return output;
+}
+
 /** The embed style an event posts with: the panel's override if set, else the preset's. */
 function effectiveStyle(event: AdapterEvent, overrides: Record<string, EventStyle>): EventStyle {
-    return overrides[event.id] ?? event.embed_style ?? {};
+    return { ...(event.embed_style ?? {}), ...(overrides[event.id] ?? {}) };
+}
+
+/** Convert the pre-canonical Game → Discord settings into the shared event output contract. */
+function effectiveChatOutput(event: AdapterEvent, chatIn: ChatInOptions, config: AdapterConfig | null, style: EventStyle, avatarUrl?: string | null, hasLegacyChatOverride = false): EventOutput {
+    if (style.output) return style.output;
+    if (event.output && !hasLegacyChatOverride) return event.output;
+    const template = chatIn.template || '{message}';
+    const sender: NonNullable<EventOutput['sender']> = chatIn.sender === 'bot'
+        ? { mode: 'bot' }
+        : chatIn.sender === 'named'
+            ? { mode: 'webhook', ...(chatIn.name ? { name: chatIn.name } : {}), ...(chatIn.icon ? { avatar_url: chatIn.icon } : {}) }
+            : { mode: 'webhook', name: '{player}', ...((avatarUrl ?? config?.avatar_url) ? { avatar_url: avatarUrl ?? config?.avatar_url ?? undefined } : {}) };
+    const output: EventOutput = { format: chatIn.format, message: { content: template }, sender };
+    if (chatIn.format === 'embed') {
+        output.embed = {
+            color: chatIn.color || '#5865F2',
+            title: chatIn.title || undefined,
+            description: template,
+            ...(chatIn.author_name || chatIn.author_icon ? { author: { name: chatIn.author_name, icon_url: chatIn.author_icon } } : {}),
+            ...(chatIn.fields?.length ? { fields: chatIn.fields } : {}),
+            ...(chatIn.thumbnail ? { thumbnail: chatIn.thumbnail } : {}),
+            ...(chatIn.footer || chatIn.footer_icon ? { footer: { text: chatIn.footer, icon_url: chatIn.footer_icon } } : {}),
+        };
+    }
+    return output;
+}
+
+/** Materialize the editor's effective outputs into the canonical event map before saving/exporting. */
+function canonicalEventStyles(
+    adapter: Adapter,
+    overrides: Record<string, EventStyle>,
+    chatIn: ChatInOptions,
+    config: AdapterConfig | null,
+    senders: Record<string, EventSender>,
+    colors: Record<EventKey, string>,
+    hasLegacyChatOverride: boolean,
+): Record<string, EventStyle> {
+    const result = { ...overrides };
+    for (const event of adapter.events ?? []) {
+        const style = effectiveStyle(event, overrides);
+        if (style.output) continue;
+        const senderKey = event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id;
+        const output = event.id === 'chat'
+            ? effectiveChatOutput(event, chatIn, config, style, config?.avatar_url ?? adapter.defaults.avatar_url, hasLegacyChatOverride)
+            : effectiveOutput(event, style, senders[event.id] ?? senders[senderKey]);
+        const colorKey = BUILTIN_COLOR[event.id];
+        if (event.id !== 'chat' && output.format === 'embed' && colorKey) {
+            output.embed = { ...(output.embed ?? {}), color: colors[colorKey] };
+        }
+        result[event.id] = { ...style, output };
+    }
+    return result;
 }
 
 function withEventStyles(config: AdapterConfig | null, styles: Record<string, EventStyle>, chatPattern: string): AdapterConfig | null {
@@ -507,9 +613,28 @@ function overridesFrom(defaults: AdapterConfig, form: Advanced): AdapterConfig |
     PATTERN_KEYS.forEach((key) => { if (form.patterns[key] !== base.patterns[key]) patterns[key] = form.patterns[key]; });
     if (Object.keys(patterns).length) input.patterns = patterns;
     if (form.ignore !== base.ignore) input.ignore = form.ignore.split('\n').map((line) => line.trim()).filter(Boolean);
-    const customTriggers = JSON.parse(form.custom_triggers || '[]');
-    if (!Array.isArray(customTriggers)) throw new Error('Custom triggers must be a JSON array.');
-    if (JSON.stringify(customTriggers) !== JSON.stringify((defaults.in?.custom_triggers ?? []))) input.custom_triggers = customTriggers;
+    const parsedTriggers = JSON.parse(form.custom_triggers || '[]') as CustomTrigger[];
+    if (!Array.isArray(parsedTriggers)) throw new Error('Custom triggers must be a JSON array.');
+    const customTriggers = parsedTriggers.map((trigger) => {
+        const normalized = { ...trigger } as CustomTrigger & { destination?: unknown };
+        delete normalized.destination;
+        return normalized;
+    });
+    const baseTriggers = defaults.in?.custom_triggers ?? [];
+    const baseById = new Map<string, (typeof baseTriggers)[number]>();
+    const currentById = new Map<string, CustomTrigger>();
+    baseTriggers.forEach((trigger) => baseById.set(trigger.id, trigger));
+    customTriggers.forEach((trigger) => currentById.set(trigger.id, trigger));
+    const triggerOverrides: CustomTrigger[] = [];
+    for (const trigger of baseTriggers) {
+        const current = currentById.get(trigger.id);
+        if (!current) triggerOverrides.push({ id: trigger.id, remove: true } as CustomTrigger);
+        else if (JSON.stringify(current) !== JSON.stringify(trigger)) triggerOverrides.push(current);
+    }
+    for (const trigger of customTriggers) {
+        if (!baseById.has(trigger.id)) triggerOverrides.push(trigger);
+    }
+    if (triggerOverrides.length) input.custom_triggers = triggerOverrides;
     const config: AdapterConfig = {};
     if (Object.keys(out).length) config.out = out;
     if (Object.keys(input).length) config.in = input;
@@ -593,7 +718,8 @@ function suggestPattern(form: Advanced, line: string, kind: PatternKey, player: 
 
 type ExportedSetup = {
     format: 'pterorelay-game'; version: 1; game: string; overrides: AdapterConfig | null;
-    event_colors: Partial<Record<EventKey, string>> | null;
+    /** Legacy fields remain optional so older setup files can still be imported. */
+    event_colors?: Partial<Record<EventKey, string>> | null;
     event_channels?: Record<string, string> | null;
     event_senders?: Record<string, EventSender> | null;
     chat_in_options?: Partial<ChatInOptions> | null;
@@ -635,8 +761,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [eventStyles, setEventStyles] = useState<Record<string, EventStyle>>(binding.adapter_config?.events ?? {});
     const [chatPattern, setChatPattern] = useState<string>(binding.adapter_config?.chat_pattern ?? '');
     const [eventSenders, setEventSenders] = useState<Record<string, EventSender>>(binding.event_senders ?? {});
-    const eventSendersToSave = Object.fromEntries(Object.entries(eventSenders).filter(([, sender]) => sender.mode !== undefined));
-    const eventSendersPayload = Object.keys(eventSendersToSave).length ? eventSendersToSave : null;
     const [chatIn, setChatIn] = useState<ChatInOptions>({ format: 'plain', sender: 'webhook', template: '{message}', title: '', color: '#57F287', name: '', icon: '', ...(binding.chat_in_options ?? {}) } as ChatInOptions);
     const eventChannelsToSave = Object.keys(eventChannels).some((key) => eventChannels[key])
         ? Object.fromEntries(Object.entries(eventChannels).filter(([, value]) => value)) : null;
@@ -648,11 +772,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [suggestMessage, setSuggestMessage] = useState('');
     const [saving, setSaving] = useState(false);
     const channels = binding.available_channels;
-    const chosenChannel = channels.find((channel) => channel.discord_id === binding.integration_channel_id);
-    // Every game server needs its own chat channel; the panel refuses one another server relays into.
-    const usedChannels = binding.used_channels ?? [];
-    const channelTaken = Boolean(binding.integration_channel_id) && usedChannels.includes(binding.integration_channel_id ?? '');
-    const takenText = 'This channel is also used by another server; pick one for this server.';
 
     const toggleRelay = () => {
         const next = !chatEnabled;
@@ -661,13 +780,10 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setChatEnabled(next);
     };
     const relay: { tone: 'on' | 'off' | 'warn'; text: string } = !chatEnabled
-        ? { tone: 'off', text: 'Off. Turn it on to relay chat, joins, deaths and server events between Discord and the game.' }
+        ? { tone: 'off', text: 'Off. Turn it on to relay enabled events between Discord and the game.' }
         : !adapter
             ? { tone: 'warn', text: 'Select the game below to start relaying.' }
-            : !chosenChannel
-                ? { tone: 'warn', text: 'This Discord server has no integration channel yet. Ask an administrator to set one.' }
-                : channelTaken ? { tone: 'warn', text: takenText }
-                : { tone: 'on', text: `Relaying ${adapter.name} chat and events with #${chosenChannel.name}.` };
+            : { tone: 'on', text: `Relaying ${adapter.name}. Each event uses its own selected Discord channel.` };
     // True once any editor state differs from what the server stored; gates the Save button.
     const dirty = chatEnabled !== binding.chat_enabled
         || (adapterId || null) !== binding.game_adapter
@@ -696,12 +812,14 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     };
     const exportSetup = async () => {
         if (!adapter) return;
-        const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
+        const outputStyles = canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors, Boolean(binding.chat_in_options));
         const setup: ExportedSetup = {
-            format: 'pterorelay-game', version: 1, game: adapter.id, overrides: overridesFrom(adapter.defaults, form),
-            event_colors: Object.keys(changedColors).length ? changedColors : null, event_channels: eventChannelsToSave, event_senders: eventSendersPayload, chat_in_options: chatIn, disabled_features: disabled,
+            format: 'pterorelay-game', version: 1, game: adapter.id,
+            overrides: withEventStyles(overridesFrom(adapter.defaults, form), outputStyles, chatPattern),
+            event_channels: eventChannelsToSave,
+            disabled_features: disabled,
         };
-        const json = JSON.stringify(setup, null, 2);
+        const json = serializeSetup(setup);
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
         link.download = `pterorelay-${adapter.id}.json`;
@@ -711,12 +829,13 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         toast.success('Game setup exported (also copied to the clipboard).');
     };
     /** Load an exported setup file into the form; nothing is saved yet. */
-    const applySetup = (setup: Partial<ExportedSetup>) => {
-        if (setup.format !== 'pterorelay-game' || setup.version !== 1 || typeof setup.game !== 'string') throw new Error('This is not a PteroRelay game setup file.');
+    const applySetup = (setup: ExportedSetup) => {
         const next = adapters.find((item) => item.id === setup.game);
         if (!next) throw new Error(`The agent does not provide the game “${setup.game}”.`);
         setAdapterId(next.id);
         setForm(advancedFrom(next.defaults, setup.overrides ?? null));
+        setEventStyles(setup.overrides?.events ?? {});
+        setChatPattern(setup.overrides?.chat_pattern ?? '');
         setColors({ ...EVENT_DEFAULTS, ...(setup.event_colors ?? {}) } as Record<EventKey, string>);
         setEventChannels(setup.event_channels && typeof setup.event_channels === 'object' ? setup.event_channels : {});
         setEventSenders(setup.event_senders && typeof setup.event_senders === 'object' ? setup.event_senders : {});
@@ -729,7 +848,7 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         event.target.value = '';
         if (!file) return;
         try {
-            applySetup(JSON.parse(await file.text()) as Partial<ExportedSetup>);
+            applySetup(parseSetup<ExportedSetup>(await file.text(), adapters.map((item) => item.id)));
             toast.success('Game setup imported. Review it and click Save integration.');
         } catch (error) {
             toast.error((error as Error).message);
@@ -745,17 +864,18 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         try { JSON.parse(form.custom_triggers || '[]'); } catch { toast.error('Custom triggers must be valid JSON.'); return; }
         setSaving(true);
         try {
-            const changedColors = Object.fromEntries(Object.entries(colors).filter(([key, value]) => value.toUpperCase() !== EVENT_DEFAULTS[key as EventKey]));
+            const outputStyles = adapter
+                ? canonicalEventStyles(adapter, eventStyles, chatIn, binding.adapter_config, eventSenders, colors, Boolean(binding.chat_in_options))
+                : eventStyles;
             await http.put(`${base}/${binding.id}/integration`, {
                 game_adapter: adapterId || null,
                 chat_enabled: chatEnabled && Boolean(adapterId),
-                event_colors: Object.keys(changedColors).length ? changedColors : null,
+                // Channel routing and feature switches are independent of event formatting.
                 event_channels: eventChannelsToSave,
-                event_senders: eventSendersPayload,
-                chat_in_options: chatIn,
                 disabled_features: disabled,
-                // Without the agent's catalogue the preset defaults are unknown; keep stored overrides untouched.
-                adapter_config: adapter ? withEventStyles(overridesFrom(adapter.defaults, form), eventStyles, chatPattern) : adapterId === binding.game_adapter ? binding.adapter_config : null,
+                // Formatting and sender identity are stored only in canonical event.output.
+                // Without the agent catalogue, keep the existing adapter overrides untouched.
+                adapter_config: adapter ? withEventStyles(overridesFrom(adapter.defaults, form), outputStyles, chatPattern) : adapterId === binding.game_adapter ? binding.adapter_config : null,
             });
             toast.success('Game integration saved.');
             await onSaved();
@@ -807,39 +927,25 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 </span>}
             </label>
         </div>
+        {binding.game_adapter && !adapter && adapters.length > 0 && <p className="prelay:rounded-md prelay:border prelay:border-warning prelay:bg-warning/10 prelay:p-3 prelay:text-sm prelay:text-warning" role="alert">
+            The selected preset “{binding.game_adapter}” is no longer reported by this agent. Its saved overrides and disabled features have been preserved. Select an available game preset and save to resume the integration.
+        </p>}
         {adapter && <>
             {adapter.notes && <p className="prelay:text-sm prelay:text-muted-foreground">{adapter.notes}</p>}
             {adapter.status && <p className={`prelay:text-sm ${adapter.status === 'verified' ? 'prelay:text-muted-foreground' : 'prelay:text-warning'}`}>{adapter.status === 'verified' ? '✓ ' : '⚠ '}{STATUS_TEXT[adapter.status]}</p>}
             <div className="prelay:grid prelay:grid-cols-1 prelay:items-stretch prelay:gap-3 prelay:sm:grid-cols-2 prelay:xl:grid-cols-3">
                 {MODULES.filter((module) => module.feature === 'chat_out' && adapter.capabilities.includes(module.feature)).map((module) => (
                     <ModuleCard key={module.feature} module={module} enabled={!disabled.includes(module.feature)} disabled={saving}
-                        onToggle={() => toggleFeature(module.feature)} colors={colors}
-                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))}
+                        onToggle={() => toggleFeature(module.feature)}
                         channels={channels} channelValues={eventChannels}
                         onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
-                        senders={eventSenders}
-                        onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
-                        chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))} />
+                        outTemplate={form.template} onOutTemplate={(value) => setForm((current) => ({ ...current, template: value }))} />
                 ))}
-                {(adapter.events ?? []).map((event) => (
-                    <EventCard key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
-                        onToggle={() => toggleFeature(event.id)} colors={colors}
-                        onColor={(key, value) => setColors((current) => ({ ...current, [key]: value }))}
-                        channels={channels} channelValues={eventChannels}
-                        onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
-                        senders={eventSenders}
-                        onSender={(key, patch) => setEventSenders((current) => ({ ...current, [key]: { ...current[key], ...patch } }))}
-                        chatIn={chatIn} onChatIn={(patch) => setChatIn((current) => ({ ...current, ...patch }))}
-                        style={effectiveStyle(event, eventStyles)} overridden={event.id in eventStyles}
-                        onStyle={(patch) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), ...patch } }))}
-                        onStyleReset={() => setEventStyles((current) => { const next = { ...current }; delete next[event.id]; return next; })}
-                        chatPattern={chatPattern} onChatPattern={setChatPattern} />
-                ))}
+
             </div>
             <div><button type="button" className="prelay:w-fit prelay:text-sm prelay:underline prelay:disabled:opacity-50" disabled={saving}
                 onClick={() => setColors({ ...EVENT_DEFAULTS })}>Reset colours to defaults</button></div>
         </>}
-        {chatEnabled && chosenChannel && !chosenChannel.can_webhook && <p className="prelay:text-sm prelay:text-muted-foreground">Without the Manage Webhooks permission, game messages are posted by the bot instead of under the player's name.</p>}
         {adapter && <div className="prelay:grid prelay:gap-3">
             <button type="button" className="prelay:w-fit prelay:text-sm prelay:underline" onClick={() => setShowAdvanced(!showAdvanced)}>{showAdvanced ? 'Hide' : 'Show'} advanced console settings</button>
             {showAdvanced && <div className="prelay:grid prelay:gap-3">
@@ -866,10 +972,35 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                     </label>
                 </div>
                 </fieldset>
-                <label className="prelay:grid prelay:gap-1 prelay:text-sm">Custom console triggers (JSON array)
-                    <textarea className={`${monoClass} prelay:min-h-48 prelay:py-2`} value={form.custom_triggers} onChange={(event) => setForm({ ...form, custom_triggers: event.target.value })} spellCheck={false} />
-                    <span className="prelay:text-xs prelay:text-muted-foreground">Each trigger supports id, name, enabled, pattern (regex or template), message, format (plain/embed/webhook), destination (chat/notification), color (#RRGGBB), cooldown (seconds) and priority. Message placeholders include {"{line}"}, {"{server}"}, numbered captures such as {"{1}"}, and named captures such as {"{player}"}.</span>
-                </label>
+                <div className="prelay:grid prelay:gap-3">
+                    <div className="prelay:grid prelay:gap-1">
+                        <span className="prelay:font-medium">Preset event triggers</span>
+                        <p className="prelay:text-xs prelay:text-muted-foreground">Configure preset events here: enable or disable each event, set its console pattern, choose its Discord channel, and edit its message, embed, or webhook output.</p>
+                    </div>
+                    <div className="prelay:grid prelay:gap-3 prelay:md:grid-cols-2">
+                    {(adapter.events ?? []).map((event) => (
+                        <EventTriggerRow key={event.id} event={event} enabled={!disabled.includes(event.id)} disabled={saving}
+                            onToggle={() => toggleFeature(event.id)}
+                            channels={channels} channelValues={eventChannels}
+                            onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
+                            style={effectiveStyle(event, eventStyles)}
+                            onPattern={(pattern) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), pattern } }))}
+                            output={event.id === 'chat'
+                                ? effectiveChatOutput(event, chatIn, binding.adapter_config, effectiveStyle(event, eventStyles), binding.adapter_config?.avatar_url ?? adapter?.defaults.avatar_url, Boolean(binding.chat_in_options))
+                                : effectiveOutput(event, effectiveStyle(event, eventStyles), eventSenders[event.id] ?? eventSenders[event.id === 'server_ready' || event.id === 'server_stop' ? 'server_status' : event.id])}
+                            onOutput={(output) => setEventStyles((current) => ({ ...current, [event.id]: { ...effectiveStyle(event, current), output } }))}
+                            overridden={event.id in eventStyles}
+                            chatPattern={chatPattern} onChatPattern={setChatPattern} />
+                    ))}
+                    </div>
+                </div>
+                <div className="prelay:grid prelay:gap-2 prelay:text-sm">
+                    <span className="prelay:font-medium">Custom console triggers</span>
+                    <CustomTriggersEditor value={form.custom_triggers} disabled={saving}
+                        channels={channels} channelValues={eventChannels}
+                        onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
+                        onChange={(value) => setForm((current) => ({ ...current, custom_triggers: value }))} />
+                </div>
                 <p className="prelay:text-xs prelay:text-muted-foreground">Patterns are written like the console line: <code>{'<{player}> {message}'}</code> or <code>{'{player} joined the game'}</code>. Placeholders: <code>{'{player}'}</code>, <code>{'{message}'}</code>, <code>{'{rank}'}</code>, <code>{'{*}'}</code> (anything). Separate alternatives with <code>||</code>. Start with <code>^</code> or <code>re:</code> to use a regular expression.</p>
                 <label className="prelay:grid prelay:gap-1 prelay:text-sm"><span>Line prefix to strip (<code>auto</code> removes common timestamps)</span>
                     <input className={monoClass} value={form.line_prefix} onChange={(event) => setForm({ ...form, line_prefix: event.target.value })} />

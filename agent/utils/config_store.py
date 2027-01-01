@@ -86,8 +86,6 @@ def server_settings(config: dict, server_id: str) -> dict:
 _LEGACY_FIELDS = (
     ("legacy_address", "address", None),
     ("legacy_mods_url", "mods_url", None),
-    ("legacy_chat_channel_id", "event_channels", "chat"),
-    ("legacy_notification_channel_id", "event_channels", "server_status"),
 )
 
 

@@ -5,7 +5,7 @@
 
 Steps: set the version everywhere, run the Python tests, lint the PHP, type-check
 and build the extension frontend, package the .pteroext into release/, build the
-agent Docker image, then commit, tag and push (Gitea CI publishes the release
+agent Docker image, then commit, tag and push (GitHub Actions builds and publishes the release
 from the tag). Use --no-push to stop before touching git, and --skip-docker when
 Docker is not running. PHPStan and the PHP tests run against the panel in Docker
 (scripts/panel_check.py). With --panel URL the script waits after pushing until
@@ -80,6 +80,12 @@ def replace_once(path: Path, pattern: str, replacement: str) -> None:
 def set_version(version: str) -> None:
     replace_once(EXTENSION / "extension.json", r'^(  "version": )"[^"]+"', rf'\1"{version}"')
     replace_once(EXTENSION / "package.json", r'^(  "version": )"[^"]+"', rf'\1"{version}"')
+    lockfile = EXTENSION / "package-lock.json"
+    lock_text = lockfile.read_text(encoding="utf-8")
+    lock_text, count = re.subn(r'("version": )"[^"]+"', rf'\1"{version}"', lock_text, count=2)
+    if count != 2:
+        raise SystemExit("Expected package-lock.json root and package versions")
+    lockfile.write_text(lock_text, encoding="utf-8", newline="\n")
     replace_once(ROOT / "agent/agent_client.py", r'(version: str = )"[^"]+"', rf'\1"{version}"')
 
 
@@ -158,7 +164,7 @@ def main() -> None:
     run("git", "tag", "-a", tag, "-m", f"PteroRelay {version}")
     run("git", "push", "origin", "HEAD", retries=2)
     run("git", "push", "origin", tag, retries=2)
-    print(f"\nReleased {tag}. Upload {archive.relative_to(ROOT)} or the Gitea release asset in Admin -> Extensions.")
+    print(f"\nReleased {tag}. Upload {archive.relative_to(ROOT)} or the GitHub release asset in Admin -> Extensions.")
     if args.panel:
         step(f"Waiting for {args.panel} to serve {version}")
         if not verify_panel(args.panel, version, wait=1800):

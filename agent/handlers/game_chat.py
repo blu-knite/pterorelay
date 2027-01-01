@@ -7,9 +7,12 @@ import asyncio
 import logging
 import re
 import urllib.parse
+from datetime import datetime, timezone
 from i18n import translate
 from agent_client import DiscordActor
 from adapters.engine import ChatOut, Dialect, render_outgoing
+from adapters.engine import _embed_style
+from adapters.event_model import normalize_event_output
 from chat_relay import ChatRelay, discord_message_text, event_color, parse_hex, webhook_username
 
 from utils import channels as m_channels
@@ -123,6 +126,26 @@ async def on_message(message: discord.Message):
 _TEMPLATE_FIELD = re.compile(r"\{(player|server|message|rank)\}")
 
 
+def build_embed(style: dict, description: str, colour: int, values: dict, url_values: dict,
+                field_values: dict) -> discord.Embed:
+    """A Discord embed from the shared options: author, title, description, colour, footer, thumbnail, fields."""
+    embed = discord.Embed(description=description, color=colour)
+    if author := _render(style.get("author_name"), values):
+        embed.set_author(name=author[:256], icon_url=_render(style.get("author_icon"), url_values))
+    if title := _render(style.get("title"), values):
+        embed.title = title[:256]
+    if footer := _render(style.get("footer"), values):
+        embed.set_footer(text=footer[:2048], icon_url=_render(style.get("footer_icon"), url_values))
+    if thumbnail := _render(style.get("thumbnail"), url_values):
+        embed.set_thumbnail(url=thumbnail)
+    for field in style.get("fields") or []:
+        name = _fill(field.get("name"), field_values)
+        value = _fill(field.get("value"), field_values)
+        if name and value:
+            embed.add_field(name=name, value=value, inline=bool(field.get("inline")))
+    return embed
+
+
 def chat_in_options(binding: dict) -> dict:
     """How game chat is posted to Discord: plain or embed, and the message template (must keep {message})."""
     stored = binding.get("chat_in_options")
@@ -133,10 +156,10 @@ def chat_in_options(binding: dict) -> dict:
     if sender in ("bot", "named") and template == "{message}":
         template = "**{player}:** {message}"  # a fixed identity needs the player's name in the text
     return {
+        **_embed_style(stored),
         "format": stored.get("format") if stored.get("format") in ("plain", "embed") else "plain",
         "sender": sender,
         "template": template,
-        "title": stored.get("title") or None,
         "color": stored.get("color") or None,
         "name": (stored.get("name") or "").strip()[:80] or None,
         "icon": (stored.get("icon") or "").strip()[:500] or None,
@@ -148,6 +171,18 @@ def _render(template: object, values: dict) -> str | None:
     if not isinstance(template, str) or not template:
         return None
     return _TEMPLATE_FIELD.sub(lambda found: str(values.get(found.group(1), "")), template).strip() or None
+
+
+def _render_url(template: object, values: dict) -> str | None:
+    """Render URL templates while percent-encoding every substituted value."""
+    if not isinstance(template, str) or not template:
+        return None
+
+    def replace(found):
+        value = values.get(found.group(1))
+        return urllib.parse.quote(str(value), safe="") if value not in (None, "") else ""
+
+    return re.sub(r"\{(\w+)\}", replace, template).strip() or None
 
 
 def _fill(template: object, values: dict) -> str | None:
@@ -177,9 +212,153 @@ def event_sender(binding: dict, key: str) -> dict | None:
     return entry if isinstance(entry, dict) and entry.get("mode") == "webhook" else None
 
 
+def _render_canonical_output(output: dict, event, server_name: str, binding: dict) -> tuple[str | None, discord.Embed | None, str | None, str | None, bool]:
+    """Render the canonical event output; webhook identity is independent of embed metadata."""
+    output_format = output.get("format")
+    if output_format not in ("plain", "embed"):
+        return None, None, None, None, False
+
+    raw_captures = getattr(event, "custom_captures", None)
+    captures = raw_captures if isinstance(raw_captures, dict) else {}
+    values = {
+        **captures,
+        "player": getattr(event, "player", None) or captures.get("player") or "",
+        "server": server_name,
+        "message": captures.get("message") or getattr(event, "message", None) or "",
+        "rank": getattr(event, "rank", None) or captures.get("rank") or "",
+        "line": getattr(event, "raw", None) or "",
+    }
+    url_values = values
+    sender = output.get("sender") if isinstance(output.get("sender"), dict) else {}
+    webhook = sender.get("mode") == "webhook"
+    username = (_render(sender.get("name"), values) or None) if webhook else None
+    avatar = _render_url(sender.get("avatar_url"), url_values) if webhook else None
+
+    if output_format == "plain":
+        message = output.get("message") if isinstance(output.get("message"), dict) else {}
+        content = _fill(message.get("content"), values)
+        return content, None, username, avatar, webhook
+
+    config = output.get("embed") if isinstance(output.get("embed"), dict) else {}
+    color = parse_hex(config.get("color")) or event_color(event.kind, binding.get("event_colors"))
+    description = _fill(config.get("description"), values)
+    embed = discord.Embed(
+        title=_fill(config.get("title"), values),
+        url=_render_url(config.get("url"), url_values),
+        description=description if description else None,
+        color=color,
+    )
+    author = config.get("author") if isinstance(config.get("author"), dict) else {}
+    author_name = _fill(author.get("name"), values)
+    if author_name:
+        embed.set_author(
+            name=author_name,
+            url=_render_url(author.get("url"), url_values),
+            icon_url=_render_url(author.get("icon_url"), url_values),
+        )
+    for field in config.get("fields") or []:
+        if not isinstance(field, dict):
+            continue
+        name, value = _fill(field.get("name"), values), _fill(field.get("value"), values)
+        if name and value:
+            # Keep the rendered value intact so Discord-limit validation can report
+            # the actual configuration error instead of silently changing the output.
+            embed.add_field(name=name, value=value, inline=bool(field.get("inline")))
+    thumbnail = _render_url(config.get("thumbnail"), url_values)
+    if thumbnail:
+        embed.set_thumbnail(url=thumbnail)
+    image = _render_url(config.get("image"), url_values)
+    if image:
+        embed.set_image(url=image)
+    footer = config.get("footer") if isinstance(config.get("footer"), dict) else {}
+    footer_text = _fill(footer.get("text"), values)
+    if footer_text:
+        embed.set_footer(text=footer_text, icon_url=_render_url(footer.get("icon_url"), url_values))
+    if config.get("timestamp") is True:
+        embed.timestamp = datetime.now(timezone.utc)
+    message = output.get("message") if isinstance(output.get("message"), dict) else {}
+    content = _fill(message.get("content"), values)
+    return content, embed, username, avatar, webhook
+
+
+def _canonical_output_error(content: str | None, embed: discord.Embed | None, username: str | None) -> str | None:
+    """Return a useful validation error before Discord rejects an oversized payload."""
+    if content is not None and len(content) > 2000:
+        return f"message content is {len(content)} characters (maximum 2000)"
+    if username is not None and len(username) > 80:
+        return f"webhook username is {len(username)} characters (maximum 80)"
+    if embed is None:
+        return None
+
+    checks = (
+        ("title", embed.title, 256),
+        ("description", embed.description, 4096),
+        ("author name", embed.author.name if embed.author else None, 256),
+        ("footer text", embed.footer.text if embed.footer else None, 2048),
+    )
+    for label, value, limit in checks:
+        if value is not None and len(value) > limit:
+            return f"embed {label} is {len(value)} characters (maximum {limit})"
+    if len(embed.fields) > 25:
+        return f"embed has {len(embed.fields)} fields (maximum 25)"
+    for index, field in enumerate(embed.fields, 1):
+        if len(field.name) > 256:
+            return f"embed field {index} name is {len(field.name)} characters (maximum 256)"
+        if len(field.value) > 1024:
+            return f"embed field {index} value is {len(field.value)} characters (maximum 1024)"
+
+    total = sum(len(value or "") for _, value, _ in checks)
+    total += sum(len(field.name) + len(field.value) for field in embed.fields)
+    if total > 6000:
+        return f"embed contains {total} text characters (maximum 6000)"
+    return None
+
+
+async def _deliver_canonical_output(
+    channel: discord.TextChannel, output: dict, event, server_name: str, binding: dict,
+    server_id: str, event_id: str,
+) -> bool:
+    """Validate and deliver one canonical output; invalid payloads become panel diagnostics."""
+    content, embed, username, avatar, webhook = _render_canonical_output(output, event, server_name, binding)
+    if output.get("format") not in ("plain", "embed"):
+        return False
+    problem = _canonical_output_error(content, embed, username)
+    problem_key = (server_id, event_id)
+    if problem:
+        EVENT_OUTPUT_PROBLEMS[problem_key] = f"Event {event_id}: {problem}"
+        logger.warning("Canonical output for event %s on %s rejected: %s", event_id, server_id, problem)
+        return True
+    try:
+        if embed is not None:
+            if webhook:
+                await CHAT_RELAY.post_embed(
+                    channel, embed, text=content, username=username, avatar_url=avatar, content_limit=2000,
+                )
+            else:
+                await CHAT_RELAY.post_bot(channel, text=content, embed=embed, content_limit=2000)
+        elif content:
+            if webhook:
+                await CHAT_RELAY.post_plain(
+                    channel, content, username=username, avatar_url=avatar, content_limit=2000,
+                )
+            else:
+                await CHAT_RELAY.post_bot(channel, text=content, content_limit=2000)
+    except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        detail = f"Discord delivery failed ({type(exc).__name__}): {exc}"
+        EVENT_OUTPUT_PROBLEMS[problem_key] = f"Event {event_id}: {detail}"[:300]
+        logger.warning(
+            "Canonical output for event %s on %s could not be delivered: %s",
+            event_id, server_id, detail,
+        )
+        return True
+    EVENT_OUTPUT_PROBLEMS.pop(problem_key, None)
+    return True
+
+
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = event.custom_name or event.kind
-    channel_key = "server_status" if key in ("server_ready", "server_stop") else key
+    # Custom triggers route by their stable trigger ID; every built-in event keeps its own key.
+    channel_key = getattr(event, "custom_id", None) or key
     channel_id = m_channels.event_channel_id(server_id, channel_key, binding)
     channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
     if not isinstance(channel, discord.TextChannel):
@@ -189,8 +368,25 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id")), {})
     locale = guild.get("locale", m_state.DEFAULT_LOCALE)
     player = discord.utils.escape_markdown(event.player or "?")
+    server_name = m_access.configured_servers().get(server_id, server_id)
+    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
+    if isinstance(getattr(event, "custom_output", None), dict):
+        # An explicitly configured trigger output is more specific than a same-ID
+        # built-in event output. Inherited preset output keeps normal panel precedence.
+        output_binding = {} if getattr(event, "custom_output_override", False) else binding
+        output = normalize_event_output(key, {"output": event.custom_output}, output_binding)
+        if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, key):
+            return
+    # Canonical panel event outputs apply to every native adapter event, not only chat.
+    # Without this, join/leave/death/broadcast events keep using the preset renderer even
+    # though the panel saved and the agent received their canonical output overrides.
+    panel_events = (binding.get("adapter_config") or {}).get("events", {})
+    panel_event = panel_events.get(key, {}) if isinstance(panel_events, dict) else {}
+    if isinstance(panel_event, dict) and isinstance(panel_event.get("output"), dict):
+        output = normalize_event_output(key, {}, binding)
+        if await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, sender_key):
+            return
     if event.custom_format is not None and event.kind != "chat":
-        server_name = m_access.configured_servers().get(server_id, server_id)
         text = (event.message or "").replace("{server}", server_name)
         hook = event.custom_webhook or {}
         style = event.custom_style or {}
@@ -209,19 +405,7 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
                 or parse_hex(event.custom_color)
                 or event_color("server", binding.get("event_colors"))
             )
-            embed = discord.Embed(description=text[:4000], color=colour)
-            if title := _render(style.get("title"), values):
-                embed.title = title[:256]
-            if footer := _render(style.get("footer"), values):
-                embed.set_footer(text=footer[:2048])
-            if thumbnail := _render(style.get("thumbnail"), url_values):
-                embed.set_thumbnail(url=thumbnail)
-            field_values = {**(event.custom_captures or {}), **values}
-            for field in style.get("fields") or []:
-                name = _fill(field.get("name"), field_values)
-                value = _fill(field.get("value"), field_values)
-                if name and value:
-                    embed.add_field(name=name[:256], value=value[:1024], inline=bool(field.get("inline")))
+            embed = build_embed(style, text[:4000], colour, values, url_values, {**(event.custom_captures or {}), **values})
             if mode == "bot":
                 await CHAT_RELAY.post_bot(channel, embed=embed)
             else:
@@ -260,9 +444,8 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
             named_icon = _render(options["icon"], {**values, "player": urllib.parse.quote(values["player"], safe="")}) if named else None
             if options["format"] == "embed":
                 color = parse_hex(options["color"]) or event_color("chat", binding.get("event_colors"))
-                embed = discord.Embed(description=text, color=color)
-                if title := _render(options["title"], values):
-                    embed.title = title[:256]
+                chat_urls = {**values, "player": urllib.parse.quote(values["player"], safe="")}
+                embed = build_embed(options, text, color, values, chat_urls, values)
                 if bot:
                     await CHAT_RELAY.post_bot(channel, embed=embed)
                 elif named:
@@ -292,20 +475,39 @@ async def deliver_game_event(server_id: str, binding: dict, event) -> None:
         text = translate("chat.death" if message else "chat.death_plain", locale, {"player": player, "message": message})
     else:
         text = translate(f"chat.{event.kind}", locale, {"player": player})
-    color = event_color(event.kind, binding.get("event_colors"))
-    sender_key = "server_status" if event.kind in ("server_ready", "server_stop") else event.kind
-    sender = event_sender(binding, sender_key)
-    if sender is None:
-        await CHAT_RELAY.post_event(channel, text, color)
+    # Preserve the original event embed path when no output customization exists.
+    # Explicit canonical output, sender, or color settings opt into the shared renderer.
+    adapter_events = (binding.get("adapter_config") or {}).get("events", {})
+    configured_event = adapter_events.get(sender_key, {}) if isinstance(adapter_events, dict) else {}
+    configured_output = configured_event.get("output") if isinstance(configured_event, dict) else None
+    sender_settings = binding.get("event_senders") if isinstance(binding.get("event_senders"), dict) else {}
+    configured_sender = sender_settings.get(sender_key)
+    configured_colors = binding.get("event_colors") or {}
+    color_key = BUILTIN_COLOR.get(event.kind, "server")
+    if not isinstance(configured_output, dict) and not isinstance(configured_sender, dict) and color_key not in configured_colors:
+        await CHAT_RELAY.post_event(channel, text, event_color(event.kind, configured_colors))
         return
-    server_name = m_access.configured_servers().get(server_id, server_id)
-    values = {"player": event.player or "", "server": server_name, "message": event.message or ""}
-    url_values = {**values, "player": urllib.parse.quote(values["player"], safe="")}
-    username = (_render(sender.get("name"), values) or server_name)[:80]
-    await CHAT_RELAY.post_embed(
-        channel, discord.Embed(description=text[:4000], color=color),
-        username=username, avatar_url=_render(sender.get("icon"), url_values),
-    )
+
+    # Keep the localized legacy text as the fallback description so existing presets
+    # retain their current wording while panel output overrides can replace any field.
+    color = event_color(event.kind, configured_colors)
+    default_output = {
+        "format": "embed",
+        "message": {"content": text},
+        "embed": {"color": f"#{color:06X}", "description": text},
+    }
+    output = normalize_event_output(sender_key, default_output, binding)
+    if output.get("format") == "embed":
+        embed_config = output.setdefault("embed", {})
+        embed_config.setdefault("description", text)
+    else:
+        message_config = output.setdefault("message", {})
+        message_config.setdefault("content", text)
+    await _deliver_canonical_output(channel, output, event, server_name, binding, server_id, sender_key)
+
+
+# Canonical output validation failures, keyed by server and event for panel diagnostics.
+EVENT_OUTPUT_PROBLEMS: dict[tuple[str, str], str] = {}
 
 
 # Latest Discord → game failure per server, reported to the panel until a message gets through.

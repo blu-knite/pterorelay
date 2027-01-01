@@ -37,8 +37,8 @@ PteroRelay has two parts:
 
 ### 2. Install the extension
 
-1. Download [`pterorelay-discord.zip`](https://github.com/Skwarc/pterorelay/releases/latest/download/pterorelay-discord.zip)
-   from the [latest release](https://github.com/Skwarc/pterorelay/releases/latest).
+1. Download [`pterorelay-discord.zip`](https://github.com/blu-knite/pterorelay/releases/latest/download/pterorelay-discord.zip)
+   from the [latest release](https://github.com/blu-knite/pterorelay/releases/latest).
 2. In the panel, open **Admin → Extensions → Install**, upload the file and make
    sure the extension is enabled. Or, on the panel host:
 
@@ -323,7 +323,7 @@ If you prefer not to run the agent on a node:
 2. Set up the agent:
 
    ```bash
-   git clone https://github.com/Skwarc/pterorelay.git pterorelay && cd pterorelay
+   git clone https://github.com/blu-knite/pterorelay.git pterorelay && cd pterorelay
    cp deploy/.env.example deploy/.env   # set DISCORD_TOKEN, PANEL_PUBLIC_URL, PTERORELAY_AGENT_ID, PTERORELAY_AGENT_SECRET
    docker compose -f deploy/docker-compose.yml up -d --build
    ```

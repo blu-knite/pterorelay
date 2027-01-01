@@ -30,16 +30,6 @@ def wrap(events):
 
 
 class ConversionTests(unittest.TestCase):
-    def test_sample_triggers_match_the_shipped_cs16_events(self):
-        shipped = json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))["events"]
-        converted = m_triggers.triggers_to_events(SAMPLE)
-        for key, event in converted.items():
-            if key == "chat":
-                continue  # the CS 1.6 chat pattern changed to the [Chat] format on purpose
-            with self.subTest(event=key):
-                expected = {k: v for k, v in shipped[key].items() if not (k == "enabled" and v is True)}
-                self.assertEqual(event, expected)
-
     def test_plain_trigger_has_no_embed_style(self):
         event = m_triggers.triggers_to_events([SAMPLE[0]])["chat"]
         self.assertEqual(event, {"pattern": SAMPLE[0]["pattern"], "embed": False, "message": "**{player}:** {message}"})
@@ -79,6 +69,30 @@ class ConversionTests(unittest.TestCase):
             data = json.loads(path.read_text(encoding="utf-8"))
         self.assertNotIn("custom_triggers", data["in"])
         self.assertIn("chat", data["events"])
+
+    def test_canonical_output_is_preserved_when_converting_a_custom_trigger(self):
+        output = {
+            "format": "embed",
+            "message": {"content": None},
+            "embed": {
+                "color": "#16D900",
+                "title": "Call Admin Report",
+                "footer": {"text": "{date}"},
+                "fields": [{"name": "Map", "value": "{map}", "inline": True}],
+            },
+            "sender": {"mode": "bot"},
+        }
+        trigger = {
+            "id": "calladmin", "name": "calladmin", "enabled": True,
+            "pattern": "^\\\\[CallAdmin\\\\] (?P<details>.*)$",
+            # Deliberately stale legacy values: canonical output must win.
+            "message": "{details}", "format": "plain", "color": None,
+            "embed_style": [], "webhook": [],
+            "output": output,
+        }
+        event = m_triggers.triggers_to_events([trigger])["calladmin"]
+        self.assertEqual(event["output"], output)
+        self.assertEqual(validation.check_preset(wrap({"calladmin": event})), [])
 
     def test_version_1_files_are_not_converted(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -4,9 +4,7 @@ import AgentDeploy from '../AgentDeploy';
 import { Diagnostics, type AgentInfo, type OverviewInfo } from '../Diagnostics';
 
 type Agent = AgentInfo;
-type Channel = { discord_id: string; name: string; can_send: boolean; can_webhook: boolean };
-type Guild = { id: number; name: string; integration_channel_id: string | null; notification_channel_id: string | null; channels: Channel[] };
-type Overview = OverviewInfo & { agents: Agent[]; guilds: Guild[] };
+type Overview = OverviewInfo & { agents: Agent[] };
 
 export default function AdminSettings() {
     const { t } = useExtensionTranslation('messages');
@@ -22,7 +20,11 @@ export default function AdminSettings() {
             toast.error(httpErrorToHuman(error));
         }
     };
-    useEffect(() => { void load(); }, []);
+    useEffect(() => {
+        void load();
+        const interval = window.setInterval(() => { void load(); }, 30_000);
+        return () => window.clearInterval(interval);
+    }, []);
     const create = async () => {
         if (!name.trim() || busy) return;
         setBusy(true);
@@ -75,52 +77,8 @@ export default function AdminSettings() {
                         <Button disabled={busy} onClick={() => void remove(agent)}>Delete</Button>
                     </div>)}</div>}
             </section>
-            <section className="prelay:rounded-lg prelay:border prelay:border-border prelay:bg-card prelay:p-6 prelay:text-foreground">
-                <h2 className="prelay:mb-2 prelay:text-lg prelay:font-semibold">Discord servers</h2>
-                <p className="prelay:mb-4 prelay:text-sm prelay:text-muted-foreground">The integration channel is where the bot relays game chat and events by default; each server can override it in its Discord tab. Notifications receive server state changes.</p>
-                {!overview ? <Spinner centered /> : overview.guilds.length === 0 ? <p className="prelay:text-sm prelay:text-muted-foreground">No Discord servers have been reported by an agent yet.</p> :
-                    <div className="prelay:grid prelay:gap-3">{overview.guilds.map((guild) => <GuildChannels key={guild.id} guild={guild} onSaved={load} />)}</div>}
-            </section>
+
         </div>
     </PageContentBlock>;
 }
 
-function GuildChannels({ guild, onSaved }: { guild: Guild; onSaved: () => Promise<void> }) {
-    const [integration, setIntegration] = useState(guild.integration_channel_id ?? '');
-    const [notification, setNotification] = useState(guild.notification_channel_id ?? '');
-    const [saving, setSaving] = useState(false);
-    useEffect(() => {
-        setIntegration(guild.integration_channel_id ?? '');
-        setNotification(guild.notification_channel_id ?? '');
-    }, [guild]);
-    const dirty = integration !== (guild.integration_channel_id ?? '') || notification !== (guild.notification_channel_id ?? '');
-    const stored = [guild.integration_channel_id, guild.notification_channel_id];
-    const channels = (guild.channels ?? []).filter((channel) => channel.can_send || stored.includes(channel.discord_id));
-    const selectClass = 'prelay:min-h-10 prelay:w-full prelay:rounded prelay:border prelay:border-border prelay:bg-background prelay:px-3 prelay:text-foreground';
-    const save = async () => {
-        if (saving) return;
-        setSaving(true);
-        try {
-            await http.put(`/api/admin/extensions/pterorelay-discord/guilds/${guild.id}`, {
-                integration_channel_id: integration || null,
-                notification_channel_id: notification || null,
-            });
-            toast.success(`Channels for ${guild.name} saved.`);
-            await onSaved();
-        } catch (error) {
-            toast.error(httpErrorToHuman(error));
-        } finally {
-            setSaving(false);
-        }
-    };
-    const picker = (value: string, setValue: (value: string) => void) => <select className={selectClass} value={value} onChange={(event) => setValue(event.target.value)}>
-        <option value="">Not set</option>
-        {channels.map((channel) => <option key={channel.discord_id} value={channel.discord_id}>#{channel.name}{channel.can_webhook ? '' : ' (no webhook permission)'}</option>)}
-    </select>;
-    return <div className="prelay:grid prelay:gap-3 prelay:rounded prelay:border prelay:border-border prelay:p-3 prelay:md:grid-cols-[1fr_1fr_1fr_auto] prelay:md:items-end">
-        <div className="prelay:font-medium">{guild.name}</div>
-        <label className="prelay:grid prelay:gap-1 prelay:text-sm">Integration channel{picker(integration, setIntegration)}</label>
-        <label className="prelay:grid prelay:gap-1 prelay:text-sm">Notification channel{picker(notification, setNotification)}</label>
-        <Button disabled={saving || !dirty} onClick={() => void save()}>Save</Button>
-    </div>;
-}

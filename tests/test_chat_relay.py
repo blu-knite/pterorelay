@@ -33,8 +33,10 @@ def fake_message(content="hello", channel_id=555, guild_id=777):
 
 def binding(**overrides):
     data = {
-        "chat_enabled": True, "chat_channel_id": "555", "discord_guild_id": "777", "guild_id": 1,
+        "chat_enabled": True, "discord_guild_id": "777", "guild_id": 1,
         "dialect": resolve("minecraft-java"), "event_colors": None,
+        "event_channels": {"chat": "555", "join": "555", "leave": "555", "death": "555",
+                           "advancement": "555", "broadcast": "555", "server_ready": "555", "server_stop": "555"},
     }
     data.update(overrides)
     return data
@@ -67,7 +69,7 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_other_channel_and_disabled_chat_are_ignored(self):
         for bindings in (
-            [binding(chat_channel_id="999")],
+            [binding(event_channels={"chat": "999"})],
             [binding(chat_enabled=False)],
         ):
             with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": bindings}):
@@ -151,13 +153,12 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
             await m_console.relay_server_console("abcd1234", [binding()])
         client.logs.assert_not_awaited()
 
-    async def test_server_lifecycle_events_use_the_server_status_channel(self):
+    async def test_server_lifecycle_events_use_independent_event_channels(self):
         channel = discord.TextChannel.__new__(discord.TextChannel)
         relay = SimpleNamespace(post_event=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock(), post_custom=AsyncMock())
         looked_up = []
         config = binding(
-            chat_channel_id="555", notification_channel_id="777",
-            event_channels={"server_status": "999"},
+            event_channels={"server_ready": "999", "server_stop": "998"},
         )
         with (
             temp_config({}),
@@ -166,7 +167,7 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
         ):
             await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_ready"))
             await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_stop"))
-        self.assertEqual(looked_up, ["999", "999"])
+        self.assertEqual(looked_up, ["999", "998"])
         self.assertEqual(relay.post_bot.await_count + relay.post_event.await_count, 2)
 
     async def test_chat_event_uses_webhook_identity(self):
@@ -285,8 +286,8 @@ class ConsoleBatchTests(unittest.IsolatedAsyncioTestCase):
 class DiagnosticsTests(unittest.TestCase):
     def test_problems_are_reported_with_server_uuid_and_kept_since(self):
         bindings = {
-            "aaaa0001": [binding(chat_channel_id=None)],
-            "aaaa0002": [binding(chat_channel_id="555")],
+            "aaaa0001": [binding(event_channels={})],
+            "aaaa0002": [binding(event_channels={"chat": "555"})],
         }
         with (
             patch.object(m_state, "AGENT_BINDINGS", bindings),
@@ -301,6 +302,24 @@ class DiagnosticsTests(unittest.TestCase):
         kinds = {(p["kind"], p["server"]) for p in first["problems"]}
         self.assertEqual(kinds, {("setup", "uuid-1"), ("console", "uuid-2"), ("channel", "uuid-2")})
         self.assertEqual([p["since"] for p in first["problems"]], [p["since"] for p in second["problems"]])
+
+    def test_event_output_failures_are_exposed_as_server_scoped_diagnostics(self):
+        with (
+            patch.object(m_state, "AGENT_BINDINGS", {}),
+            patch.object(m_state, "AGENT_SERVER_UUIDS", {"srv-1": "uuid-1"}),
+            patch.object(m_console, "CONSOLE_RELAY_PROBLEMS", {}),
+            patch.object(m_chat, "CHAT_OUT_PROBLEMS", {}),
+            patch.object(m_chat, "EVENT_OUTPUT_PROBLEMS", {("srv-1", "join"): "Event join: Discord delivery failed"}),
+            patch.object(m_chat, "PROBLEM_SINCE", {}),
+        ):
+            first = m_heartbeat.collect_diagnostics()
+            second = m_heartbeat.collect_diagnostics()
+
+        problem = next(item for item in first["problems"] if item["kind"] == "event_output")
+        self.assertEqual(problem["server"], "uuid-1")
+        self.assertEqual(problem["key"], "event_output:join")
+        self.assertEqual(problem["message"], "Event join: Discord delivery failed")
+        self.assertEqual(problem["since"], second["problems"][0]["since"])
 
     def test_bot_info_reports_identity_and_intent(self):
         info = m_heartbeat.bot_info()

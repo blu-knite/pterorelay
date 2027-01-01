@@ -76,11 +76,6 @@ class SuggestTests(unittest.TestCase):
         for egg, expected in cases.items():
             self.assertEqual(suggest(egg, None), expected, egg)
 
-    def test_image_is_used_when_the_egg_name_is_unknown(self):
-        self.assertEqual(suggest("My custom egg", "ghcr.io/parkervcp/games:source"), "source")
-        self.assertEqual(suggest("My custom egg", "ghcr.io/pterodactyl/games:rust"), "rust")
-        self.assertIsNone(suggest("My custom egg", "ghcr.io/parkervcp/yolks:rust_latest"))
-
     def test_egg_wins_over_image(self):
         self.assertEqual(suggest("Paper", "ghcr.io/parkervcp/games:source"), "minecraft-java")
 

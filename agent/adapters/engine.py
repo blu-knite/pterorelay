@@ -35,7 +35,6 @@ EVENT_KINDS = ("broadcast", "chat", "join", "leave", "advancement", "death", "se
 # Custom triggers: what a trigger may post, and where. Captured game text is untrusted, so it is
 # escaped before it goes into the template (a player called `[x](http://...)` stays plain text).
 CUSTOM_FORMATS = ("embed", "plain", "webhook")
-CUSTOM_DESTINATIONS = ("chat", "notification")
 MAX_CUSTOM_TRIGGERS = 50
 MARKUP_RE = re.compile(r"([\\*_~`|>\[\]()#])")
 # Markup our own formatters put before the label (Terraria tags, Unity rich text, § codes).
@@ -86,10 +85,11 @@ class GameEvent:
     custom_color: str | None = None
     custom_cooldown: float = 0
     custom_name: str | None = None
-    custom_destination: str = "chat"
     custom_style: dict | None = None  # embed title, footer and thumbnail templates
     custom_webhook: dict | None = None  # webhook name and icon templates
     custom_captures: dict | None = None  # the named captures of the matching line
+    custom_output: dict | None = None  # canonical Discord output carried from the preset
+    custom_output_override: bool = False  # true only when the panel explicitly set this trigger output
 
 
 @dataclass(frozen=True)
@@ -189,7 +189,7 @@ def _compile_all(pattern: object) -> list[regex.Pattern]:
 
 def _embed_style(value: object) -> dict:
     """Embed title, footer, thumbnail and fields, sanitized; fields are {name, value, inline}."""
-    style = _text_fields(value, ("title", "footer", "thumbnail"))
+    style = _text_fields(value, ("title", "footer", "footer_icon", "thumbnail", "author_name", "author_icon"))
     fields = value.get("fields") if isinstance(value, dict) else None
     kept = []
     for item in (fields if isinstance(fields, list) else [])[:25]:
@@ -311,10 +311,11 @@ def build_dialect(data: dict) -> Dialect:
         config = {
             "embed_style": _embed_style(item.get("embed_style")),
             "webhook": _text_fields(item.get("webhook"), ("name", "icon")),
+            "output": copy.deepcopy(item.get("output")) if isinstance(item.get("output"), dict) else None,
+            "output_override": bool(item.get("_panel_output_override")),
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
             "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
-            "destination": item.get("destination") if item.get("destination") in CUSTOM_DESTINATIONS else "chat",
             "priority": priority,
             "color": item.get("color") if isinstance(item.get("color"), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", item.get("color")) else None,
             "cooldown": max(0, min(3600, cooldown)),
@@ -343,9 +344,10 @@ def _cached_dialect(serialized: str) -> Dialect:
 
 
 def merge_custom_triggers(base: object, overrides: object) -> list:
-    """Custom triggers merge by id: an override with a known id updates that trigger, a new id is added.
+    """Merge trigger overrides by id, including explicit removal tombstones.
 
     deep_merge would replace the whole list, so a panel override could not change one trigger.
+    An override with ``remove: true`` removes the matching preset trigger.
     """
     order: list[str] = []
     by_id: dict[str, dict] = {}
@@ -358,11 +360,22 @@ def merge_custom_triggers(base: object, overrides: object) -> list:
     for item in overrides if isinstance(overrides, list) else []:
         if isinstance(item, dict) and item.get("id"):
             key = str(item["id"])
+            if item.get("remove") is True:
+                by_id.pop(key, None)
+                if key in order:
+                    order.remove(key)
+                continue
             if key in by_id:
-                by_id[key] = {**by_id[key], **item}
+                merged = {**by_id[key], **item}
+                if "output" in item:
+                    merged["_panel_output_override"] = True
+                by_id[key] = merged
             else:
                 order.append(key)
-                by_id[key] = item
+                by_id[key] = {
+                    **item,
+                    **({"_panel_output_override": True} if "output" in item else {}),
+                }
     return [by_id[key] for key in order]
 
 
@@ -446,8 +459,9 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
             custom_captures={key: value for key, value in groups.items() if value is not None},
             custom_format=config["format"], custom_color=config["color"],
             custom_cooldown=config["cooldown"], custom_name=config["name"],
-            custom_destination=config["destination"],
             custom_style=config["embed_style"], custom_webhook=config["webhook"],
+            custom_output=copy.deepcopy(config["output"]) if isinstance(config.get("output"), dict) else None,
+            custom_output_override=bool(config.get("output_override")),
         )
     return None
 

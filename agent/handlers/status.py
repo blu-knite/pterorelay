@@ -226,7 +226,9 @@ async def notify_state_transition(server_id: str, old_state: str, new_state: str
     name = m_access.configured_servers().get(server_id, server_id)
     for binding in m_state.AGENT_BINDINGS.get(server_id, []):
         guild = m_state.AGENT_GUILDS.get(str(binding.get("guild_id"))) or {}
-        channel_id = m_channels.event_channel_id(server_id, m_channels.STATUS_EVENT, binding)
+        # State transitions use the same dedicated event channels as console start/stop events.
+        event_key = "server_ready" if new_state == "running" else "server_stop"
+        channel_id = m_channels.event_channel_id(server_id, event_key, binding)
         channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
         if isinstance(channel, discord.TextChannel):
             try:

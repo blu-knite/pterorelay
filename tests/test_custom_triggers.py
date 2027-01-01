@@ -60,15 +60,16 @@ class EngineTests(unittest.TestCase):
         ])
         self.assertEqual([config["id"] for config, _ in d.custom_triggers], ["ok"])
 
-    def test_option_values_fall_back_to_safe_defaults(self):
+    def test_legacy_destination_is_ignored_and_output_format_is_preserved(self):
         d = dialect([trigger(pattern="re:boss", format="bogus", destination="elsewhere", color="red", cooldown=99999, priority="x")])
         event = parse_line(d, "boss")
-        self.assertEqual((event.custom_format, event.custom_destination, event.custom_color, event.custom_cooldown),
-                         ("embed", "chat", None, 3600))
+        self.assertEqual((event.custom_format, event.custom_color, event.custom_cooldown),
+                         ("embed", None, 3600))
         d = dialect([trigger(pattern="re:boss", format="webhook", destination="notification", color="#112233")])
         event = parse_line(d, "boss")
-        self.assertEqual((event.custom_format, event.custom_destination, event.custom_color),
-                         ("webhook", "notification", "#112233"))
+        self.assertEqual((event.custom_format, event.custom_color, event.custom_id),
+                         ("webhook", "#112233", "t"))
+        self.assertFalse(hasattr(event, "custom_destination"))
 
     def test_trigger_count_is_limited(self):
         many = [trigger(id=f"t{index}", pattern=f"re:^x{index}$") for index in range(MAX_CUSTOM_TRIGGERS + 10)]
@@ -81,7 +82,10 @@ class EngineTests(unittest.TestCase):
 
 
 def fake_binding(d, **extra):
-    return {"id": "b1", "dialect": d, "chat_channel_id": "10", "guild_id": "g1", **extra}
+    channels = {"chat": "10", "join": "10", "leave": "10", "death": "10",
+                "advancement": "10", "broadcast": "10", "server_ready": "10", "server_stop": "10",
+                "server_status": "10", "t": "10"}
+    return {"id": "b1", "dialect": d, "event_channels": channels, "guild_id": "g1", **extra}
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
@@ -148,6 +152,12 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         channel, embed = self.relay.post_embed.await_args.args
         self.assertIs(channel, self.chat)
         self.assertEqual((embed.description, embed.colour.value), ("Ender on My Server", 0x112233))
+
+    async def test_custom_trigger_uses_its_own_channel_id(self):
+        await self.deliver(binding_extra={"event_channels": {"t": "20"}}, color="#112233")
+        channel, embed = self.relay.post_embed.await_args.args
+        self.assertIs(channel, self.notify)
+        self.assertEqual(embed.description, "Ender on My Server")
 
     async def test_embed_fields_fill_from_the_line_and_skip_missing_values(self):
         await self.deliver(
@@ -256,15 +266,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         await self.deliver(format="webhook")
         self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server", avatar_url=None)
 
-    async def test_event_channel_setting_routes_the_event(self):
-        with temp_config({"servers": {"abcd1234": {"event_channels": {"T": "20"}}}}):
-            await self.deliver()
-        self.assertIs(self.relay.post_embed.await_args.args[0], self.notify)
 
-    async def test_event_without_its_own_channel_uses_the_chat_channel(self):
-        with temp_config({"servers": {"abcd1234": {"event_channels": {"other": "20"}}}}):
-            await self.deliver()
-        self.assertIs(self.relay.post_embed.await_args.args[0], self.chat)
+    async def test_event_without_its_own_channel_is_not_delivered(self):
+        await self.deliver(binding_extra={"event_channels": {}})
+        self.relay.post_embed.assert_not_awaited()
 
 
 if __name__ == "__main__":

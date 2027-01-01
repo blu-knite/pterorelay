@@ -123,6 +123,197 @@ function integration(array $overrides = []): array
     ];
 }
 
+test('omitting legacy output fields preserves them as fallbacks during canonical saves', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $legacyColors = ['join' => '#123456'];
+    $legacySenders = ['join' => ['mode' => 'webhook', 'name' => 'Legacy sender']];
+    $legacyChat = ['format' => 'embed', 'template' => '{player}: {message}', 'sender' => 'named'];
+    DB::table('ext_pterorelay_server_guild')->where('id', $binding)->update([
+        'event_colors' => json_encode($legacyColors),
+        'event_senders' => json_encode($legacySenders),
+        'chat_in_options' => json_encode($legacyChat),
+    ]);
+
+    $payload = integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => [
+            'format' => 'plain',
+            'message' => ['content' => 'Canonical {player}'],
+            'sender' => ['mode' => 'bot'],
+        ]]]],
+    ]);
+    unset($payload['event_colors'], $payload['event_senders'], $payload['chat_in_options']);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), $payload)->assertNoContent();
+
+    $stored = DB::table('ext_pterorelay_server_guild')->where('id', $binding)->first();
+    $storedChat = json_decode($stored->chat_in_options, true);
+    ksort($storedChat);
+    ksort($legacyChat);
+
+    expect(json_decode($stored->event_colors, true))->toBe($legacyColors)
+        ->and(json_decode($stored->event_senders, true))->toBe($legacySenders)
+        ->and($storedChat)->toBe($legacyChat)
+        ->and(json_decode($stored->adapter_config, true)['events']['join']['output']['sender']['mode'])->toBe('bot');
+});
+
+test('canonical event output is accepted and persisted without flattening embed or sender settings', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+    $output = [
+        'format' => 'embed',
+        'message' => ['content' => 'Accompanying text'],
+        'embed' => [
+            'color' => '#5865F2',
+            'author' => ['name' => 'TargetCS', 'url' => 'https://example.com/{player}', 'icon_url' => 'https://example.com/icon.png'],
+            'title' => '{player} joined',
+            'description' => 'Welcome {player} to {server}',
+            'fields' => [['name' => 'Player', 'value' => '{player}', 'inline' => true]],
+            'thumbnail' => 'https://example.com/thumb.png',
+            'image' => 'https://example.com/banner.png',
+            'footer' => ['text' => 'TargetCS Gaming', 'icon_url' => 'https://example.com/footer.png'],
+            'timestamp' => true,
+        ],
+        'sender' => ['mode' => 'webhook', 'name' => 'TargetCS Relay', 'avatar_url' => 'https://example.com/avatar.png'],
+    ];
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => $output]]],
+    ]))->assertNoContent();
+
+    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
+    $storedOutput = $stored['events']['join']['output'];
+    $sortObjectKeys = function (array &$value) use (&$sortObjectKeys): void {
+        foreach ($value as &$item) {
+            if (is_array($item)) {
+                $sortObjectKeys($item);
+            }
+        }
+        unset($item);
+
+        if (!array_is_list($value)) {
+            ksort($value);
+        }
+    };
+    $sortObjectKeys($storedOutput);
+    $sortObjectKeys($output);
+
+    expect($storedOutput)->toBe($output);
+});
+
+test('canonical event output rejects non-https embed image URLs', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => [
+            'format' => 'embed',
+            'embed' => ['image' => 'http://example.com/banner.png'],
+            'sender' => ['mode' => 'bot'],
+        ]]]],
+    ]))->assertUnprocessable();
+});
+
+test('canonical embed output requires an embed object for built-in and custom events', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    foreach ([
+        ['events' => ['join' => ['output' => ['format' => 'embed', 'sender' => ['mode' => 'bot']]]]],
+        ['in' => ['custom_triggers' => [[
+            'id' => 'missing-embed',
+            'pattern' => '^JOIN (?P<player>.+)$',
+            'output' => ['format' => 'embed', 'sender' => ['mode' => 'bot']],
+        ]]]],
+    ] as $adapterConfig) {
+        $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+            'chat_enabled' => false,
+            'adapter_config' => $adapterConfig,
+        ]))->assertUnprocessable();
+    }
+});
+
+test('canonical chat and custom trigger outputs are accepted and persisted', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+    $chatOutput = [
+        'format' => 'embed',
+        'message' => ['content' => '{player}: {message}'],
+        'embed' => [
+            'color' => '#5865F2',
+            'description' => '{player}: {message}',
+            'image' => 'https://example.com/chat.png',
+        ],
+        'sender' => ['mode' => 'webhook', 'name' => '{player}'],
+    ];
+    $triggerOutput = [
+        'format' => 'plain',
+        'message' => ['content' => '[{server}] {player}: {reason}'],
+        'sender' => ['mode' => 'bot'],
+    ];
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => [
+            'events' => ['chat' => ['output' => $chatOutput]],
+            'in' => ['custom_triggers' => [[
+                'id' => 'moderation-kick',
+                'name' => 'kick',
+                'enabled' => true,
+                'pattern' => '^KICK (?P<player>.+?) (?P<reason>.+)$',
+                'message' => '{line}',
+                'format' => 'plain',
+                'destination' => 'notification',
+                'output' => $triggerOutput,
+            ]]],
+        ],
+    ]))->assertNoContent();
+
+    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
+    expect($stored['events']['chat']['output']['embed']['image'])->toBe('https://example.com/chat.png')
+        ->and($stored['in']['custom_triggers'][0]['output']['message']['content'])->toBe('[{server}] {player}: {reason}');
+});
+
+test('canonical custom trigger output rejects non-https image URLs', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['in' => ['custom_triggers' => [[
+            'id' => 'moderation-kick',
+            'name' => 'kick',
+            'enabled' => true,
+            'pattern' => '^KICK (?P<player>.+)$',
+            'output' => [
+                'format' => 'embed',
+                'embed' => ['image' => 'http://example.com/banner.png'],
+                'sender' => ['mode' => 'bot'],
+            ],
+        ]]]],
+    ]))->assertUnprocessable();
+});
+
+test('custom trigger removal overrides can be persisted without a pattern', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['in' => ['custom_triggers' => [[
+            'id' => 'preset-trigger',
+            'remove' => true,
+        ]]]],
+    ]))->assertNoContent();
+
+    $stored = json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('adapter_config'), true);
+    expect($stored['in']['custom_triggers'])->toBe([['id' => 'preset-trigger', 'remove' => true]]);
+});
+
 test('the owner sees whether the bot of a linked Discord server is online', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     Support::bind($server, $this->guild);
@@ -255,7 +446,7 @@ test('linking leaves the relay off for users who may not read or command the con
     expect($binding->game_adapter)->toBeNull()->and((bool) $binding->chat_enabled)->toBeFalse();
 });
 
-test('two servers cannot both relay into the integration channel', function (): void {
+test('event routing does not depend on a shared integration channel', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     [, $other] = $this->generateTestAccount();
     channel($this->guild, '444444444444444444', 'integration');
@@ -263,40 +454,80 @@ test('two servers cannot both relay into the integration channel', function (): 
     Support::bind($other, $this->guild);
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
 
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration())->assertUnprocessable();
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false]))->assertNoContent();
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'event_channels' => ['moderation-kick' => '444444444444444444'],
+    ]))->assertNoContent();
+
+    expect(json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('event_channels'), true))
+        ->toBe(['moderation-kick' => '444444444444444444']);
 });
 
-test('linking leaves the relay off when another server relays into the integration channel', function (): void {
+test('linking enables the relay even when no guild-wide integration channel is configured', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     [, $other] = $this->generateTestAccount();
     $this->agent->forceFill(['adapters' => json_encode([
         ['id' => 'minecraft-java', 'match' => ['eggs' => [$server->egg->name]], 'defaults' => ['out' => ['template' => 'tellraw @a {json}']]],
     ])])->save();
-    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['integration_channel_id' => '444444444444444444']);
+    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['integration_channel_id' => null]);
     Support::bind($other, $this->guild);
     linkCode($this->guild);
 
     $id = $this->actingAs($owner)->postJson(settingsUrl($server), ['code' => 'ABCDE23456'])->assertCreated()->json('id');
 
-    expect((bool) DB::table('ext_pterorelay_server_guild')->where('id', $id)->value('chat_enabled'))->toBeFalse();
+    expect((bool) DB::table('ext_pterorelay_server_guild')->where('id', $id)->value('chat_enabled'))->toBeTrue();
 });
 
-test('the owner sees which chat channels other servers use, without their names', function (): void {
+test('saving per-event channels clears legacy per-binding channel columns', function (): void {
     [$owner, $server] = $this->generateTestAccount();
-    [, $other] = $this->generateTestAccount();
-    [, $third] = $this->generateTestAccount();
-    [, $quiet] = $this->generateTestAccount();
-    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['integration_channel_id' => '444444444444444444']);
-    Support::bind($server, $this->guild, ['chat_channel_id' => '666666666666666666']);
-    Support::bind($other, $this->guild, ['chat_channel_id' => '555555555555555555']);
-    Support::bind($third, $this->guild);
-    Support::bind($quiet, $this->guild, ['chat_channel_id' => '777777777777777777', 'chat_enabled' => false]);
+    $binding = Support::bind($server, $this->guild, [
+        'chat_channel_id' => '555555555555555555',
+        'notification_channel_id' => '666666666666666666',
+    ]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'event_channels' => null,
+    ]))->assertNoContent();
+
+    $stored = DB::table('ext_pterorelay_server_guild')->where('id', $binding)->first();
+    expect($stored->chat_channel_id)->toBeNull()
+        ->and($stored->notification_channel_id)->toBeNull()
+        ->and($stored->event_channels)->toBeNull();
+});
+
+test('server settings do not expose obsolete guild-wide channel fields', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    Support::bind($server, $this->guild, [
+        'chat_channel_id' => '555555555555555555',
+        'notification_channel_id' => '666666666666666666',
+    ]);
 
     $response = $this->actingAs($owner)->getJson(settingsUrl($server))->assertOk();
+    $binding = $response->json('bindings.0');
 
-    expect($response->json('bindings.0.used_channels'))->toEqualCanonicalizing(['555555555555555555', '444444444444444444'])
-        ->and($response->getContent())->not->toContain($other->name)
-        ->and($response->getContent())->not->toContain($third->name);
+    expect($binding)->not->toHaveKey('integration_channel_id')
+        ->not->toHaveKey('guild_notification_channel_id')
+        ->not->toHaveKey('chat_channel_id')
+        ->not->toHaveKey('notification_channel_id')
+        ->not->toHaveKey('used_channels')
+        ->and($binding['event_channels'])->toBe([
+            'chat' => '555555555555555555',
+            'server_ready' => '666666666666666666',
+            'server_stop' => '666666666666666666',
+        ]);
+});
+
+test('canonical plain output rejects stale embed configuration', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'chat_enabled' => false,
+        'adapter_config' => ['events' => ['join' => ['output' => [
+            'format' => 'plain',
+            'message' => ['content' => '{player} joined'],
+            'embed' => ['title' => 'Stale embed'],
+            'sender' => ['mode' => 'bot'],
+        ]]]],
+    ]))->assertUnprocessable();
 });
 

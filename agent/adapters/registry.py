@@ -61,19 +61,32 @@ def with_event_overrides(preset: dict, overrides: dict | None) -> dict | None:
     preset_patterns = preset_inbound.get("patterns") or {}
     preset_triggers = {item.get("id") for item in preset_inbound.get("custom_triggers") or [] if isinstance(item, dict)}
     for event_id, change in (overrides.get("events") or {}).items() if has_events else ():
-        style = change.get("embed_style") if isinstance(change, dict) else None
-        if not isinstance(event_id, str) or event_id == "chat" or not isinstance(style, dict):
+        if not isinstance(event_id, str) or event_id == "chat" or not isinstance(change, dict):
             continue
-        trigger = {
-            "id": event_id, "name": event_id, "format": "embed",
-            "embed_style": {key: style[key] for key in ("title", "footer", "thumbnail", "fields") if style.get(key)},
-            "color": style.get("color") or None,
-        }
+        style = change.get("embed_style")
+        pattern = change.get("pattern")
+        has_pattern = isinstance(pattern, str) and bool(pattern.strip())
+        has_style = isinstance(style, dict) and bool(style)
+        if not has_pattern and not has_style:
+            continue
+        trigger = {"id": event_id, "name": event_id}
+        if has_pattern:
+            trigger["pattern"] = pattern.strip()
+        if has_style:
+            trigger.update({
+                "format": "embed",
+                "embed_style": {
+                    key: style[key]
+                    for key in ("title", "footer", "footer_icon", "thumbnail", "author_name", "author_icon", "fields")
+                    if style.get(key)
+                },
+                "color": style.get("color") or None,
+            })
         if event_id not in preset_triggers:
             if event_id not in preset_patterns:
                 continue
-            trigger["pattern"] = preset_patterns[event_id]
-            trigger["message"] = DEFAULT_MESSAGES.get(event_id, "{line}")
+            trigger.setdefault("pattern", preset_patterns[event_id])
+            trigger.setdefault("message", DEFAULT_MESSAGES.get(event_id, "{line}"))
             patterns[event_id] = None  # the built-in path must not post this event as well
         triggers.append(trigger)
     if isinstance(chat_pattern, str) and _valid_chat_pattern(chat_pattern.strip()):
@@ -114,13 +127,24 @@ def event_list(preset: dict) -> list[dict]:
         if not isinstance(event, dict):
             continue
         style = event.get("embed_style") if isinstance(event.get("embed_style"), dict) else None
+        output = event.get("output") if isinstance(event.get("output"), dict) else None
+        message = output.get("message") if output and isinstance(output.get("message"), dict) else {}
+        sender = output.get("sender") if output and isinstance(output.get("sender"), dict) else {}
+        webhook = (
+            {"name": sender.get("name"), "icon": sender.get("avatar_url")}
+            if sender.get("mode") == "webhook"
+            else event.get("webhook") if isinstance(event.get("webhook"), dict) and event.get("webhook")
+            else None
+        )
         events.append({
             "id": event_id,
+            "pattern": event.get("pattern"),
             "enabled": event.get("enabled", True) is not False,
-            "embed": bool(event.get("embed")),
-            "message": event.get("message") or None,
+            "embed": output.get("format") == "embed" if output else bool(event.get("embed")),
+            "message": message.get("content") if output else event.get("message") or None,
             "embed_style": style or None,
-            "webhook": event.get("webhook") if isinstance(event.get("webhook"), dict) and event.get("webhook") else None,
+            "webhook": webhook,
+            **({"output": output} if output else {}),
         })
     return events
 
@@ -130,6 +154,18 @@ def catalog() -> list[dict]:
     items = []
     for preset in sorted(presets().values(), key=lambda item: (item.get("order", 500), item["id"])):
         dialect = dialect_for(preset)
+        event_items = _EVENT_LISTS.get(preset["id"], [])
+        event_ids = {event["id"] for event in event_items}
+        defaults = {key: preset[key] for key in ("out", "in", "avatar_url") if key in preset}
+        # Version-2 events are converted to runtime custom triggers internally. They are
+        # represented by the event cards in the panel, not duplicated in Advanced → Custom
+        # console triggers. User-created custom triggers remain in this list.
+        if isinstance(defaults.get("in"), dict) and event_ids:
+            defaults["in"] = dict(defaults["in"])
+            defaults["in"]["custom_triggers"] = [
+                trigger for trigger in defaults["in"].get("custom_triggers", [])
+                if not isinstance(trigger, dict) or trigger.get("id") not in event_ids
+            ]
         items.append({
             "id": preset["id"],
             "name": preset.get("name", preset["id"]),
@@ -138,9 +174,9 @@ def catalog() -> list[dict]:
             # other parsers; unverified: best effort, check it with the panel's line tester.
             "status": preset.get("status", "unverified"),
             "capabilities": sorted(dialect.capabilities),
-            "defaults": {key: preset[key] for key in ("out", "in", "avatar_url") if key in preset},
+            "defaults": defaults,
             "match": match_keywords(preset),
-            "events": _EVENT_LISTS.get(preset["id"], []),
+            "events": event_items,
         })
     return items
 

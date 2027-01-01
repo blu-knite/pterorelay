@@ -189,8 +189,9 @@ class AgentClientWebsocketTests(unittest.IsolatedAsyncioTestCase):
 
 def binding():
     return {
-        "chat_enabled": True, "chat_channel_id": "555", "discord_guild_id": "777", "guild_id": 1,
+        "chat_enabled": True, "discord_guild_id": "777", "guild_id": 1,
         "roles": [], "dialect": resolve("minecraft-java"), "event_colors": None,
+        "event_channels": {"chat": "555"},
     }
 
 

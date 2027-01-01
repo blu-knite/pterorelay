@@ -18,7 +18,7 @@ from adapters import validation
 
 FORMATS = ("plain", "embed", "webhook")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-KNOWN_KEYS = {"id", "name", "enabled", "pattern", "message", "format", "color", "embed_style", "webhook", "cooldown", "priority"}
+KNOWN_KEYS = {"id", "name", "enabled", "pattern", "message", "format", "color", "embed_style", "webhook", "cooldown", "priority", "output"}
 STYLE_KEYS = ("title", "footer", "thumbnail", "fields")
 
 
@@ -50,6 +50,24 @@ def triggers_to_events(triggers: list) -> dict:
         pattern = trigger.get("pattern")
         if not isinstance(pattern, str) or not pattern.strip():
             raise TriggerError(f"{where}: pattern is required")
+        canonical = trigger.get("output")
+        if not _empty(canonical):
+            if not isinstance(canonical, dict):
+                raise TriggerError(f"{where}: output must be an object")
+            fmt = canonical.get("format")
+            if fmt not in ("plain", "embed"):
+                raise TriggerError(f"{where}: output.format must be plain or embed")
+            event = {"pattern": pattern, "embed": fmt == "embed", "output": canonical}
+            if trigger.get("enabled") is False:
+                event["enabled"] = False
+            message = (canonical.get("message") or {}).get("content")
+            if not isinstance(message, str) and fmt == "embed":
+                message = (canonical.get("embed") or {}).get("description")
+            if isinstance(message, str):
+                event["message"] = message
+            events[trigger_id] = event
+            continue
+
         fmt = trigger.get("format", "plain")
         if fmt not in FORMATS:
             raise TriggerError(f"{where}: format must be one of {', '.join(FORMATS)}")

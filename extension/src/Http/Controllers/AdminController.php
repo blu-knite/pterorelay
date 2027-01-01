@@ -24,6 +24,8 @@ final class AdminController
         // Names for the servers diagnostics refer to, so the admin page can link to them.
         $uuids = Agent::query()->pluck('diagnostics')->flatMap(fn (mixed $value) => collect((array) data_get($decode($value), 'problems', []))->pluck('server'))
             ->filter()->unique()->values();
+        $uuids = $uuids->merge(DB::table('ext_pterorelay_diagnostic_events')->whereNotNull('server_uuid')->pluck('server_uuid'))
+            ->filter()->unique()->values();
         $servers = DB::table('servers')->whereIn('uuid', $uuids)->get(['uuid', 'name'])
             ->mapWithKeys(fn (object $server): array => [$server->uuid => ['name' => $server->name, 'identifier' => substr($server->uuid, 0, 8)]]);
 
@@ -32,17 +34,86 @@ final class AdminController
             'invite_permissions' => self::INVITE_PERMISSIONS,
             'relayed_servers' => DB::table('ext_pterorelay_server_guild')->where('enabled', true)->where('chat_enabled', true)->count(),
             'linked_servers' => DB::table('ext_pterorelay_server_guild')->where('enabled', true)->count(),
-            'agents' => Agent::query()->get(['public_id', 'name', 'version', 'last_seen_at', 'server_uuid', 'bot', 'diagnostics'])
+            'agents' => Agent::query()->get(['id', 'public_id', 'name', 'version', 'last_seen_at', 'server_uuid', 'bot', 'diagnostics'])
                 ->map(fn (Agent $agent): array => [
                     'public_id' => $agent->public_id, 'name' => $agent->name, 'version' => $agent->version,
                     'last_seen_at' => $agent->last_seen_at?->toAtomString(), 'server_uuid' => $agent->server_uuid,
                     'bot' => $decode($agent->bot), 'diagnostics' => $decode($agent->diagnostics),
                 ]),
-            'guilds' => DB::table('ext_pterorelay_guilds')->get()->map(function (object $guild): object {
-                $guild->channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $guild->id)->orderBy('position')
-                    ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
-                return $guild;
-            }),
+        ]);
+    }
+
+    public function diagnosticHistory(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:10', 'max:100'],
+            'agent' => ['sometimes', 'string', 'uuid'],
+            'status' => ['sometimes', 'in:all,active,resolved'],
+            'severity' => ['sometimes', 'in:all,error,warning'],
+            'kind' => ['sometimes', 'string', 'max:40'],
+            'search' => ['sometimes', 'string', 'max:100'],
+        ]);
+
+        $query = DB::table('ext_pterorelay_diagnostic_events as events')
+            ->join('ext_pterorelay_agents as agents', 'agents.id', '=', 'events.agent_id')
+            ->select([
+                'events.id', 'events.kind', 'events.severity', 'events.server_uuid as server',
+                'events.guild_id as guild', 'events.message', 'events.first_seen_at',
+                'events.last_seen_at', 'events.resolved_at',
+                'agents.public_id as agent_public_id', 'agents.name as agent_name',
+            ]);
+
+        if (!empty($filters['agent'])) {
+            $query->where('agents.public_id', $filters['agent']);
+        }
+        if (($filters['status'] ?? 'all') === 'active') {
+            $query->whereNull('events.resolved_at');
+        } elseif (($filters['status'] ?? 'all') === 'resolved') {
+            $query->whereNotNull('events.resolved_at');
+        }
+        if (($filters['severity'] ?? 'all') !== 'all') {
+            $query->where('events.severity', $filters['severity']);
+        }
+        if (!empty($filters['kind'])) {
+            $query->where('events.kind', $filters['kind']);
+        }
+        if (!empty($filters['search'])) {
+            $search = '%'.addcslashes($filters['search'], '%_\\\\').'%';
+            $query->where(function ($where) use ($search): void {
+                $where->where('agents.name', 'like', $search)
+                    ->orWhere('events.kind', 'like', $search)
+                    ->orWhere('events.message', 'like', $search)
+                    ->orWhere('events.server_uuid', 'like', $search)
+                    ->orWhere('events.guild_id', 'like', $search);
+            });
+        }
+
+        $page = $query->orderByDesc('events.first_seen_at')->orderByDesc('events.id')
+            ->paginate((int) ($filters['per_page'] ?? 25));
+
+        /** @var list<object> $pageItems */
+        $pageItems = $page->items();
+        $items = array_map(static fn (object $event): array => [
+            'agent' => ['public_id' => $event->agent_public_id, 'name' => $event->agent_name],
+            'event' => [
+                'id' => $event->id, 'kind' => $event->kind, 'severity' => $event->severity,
+                'server' => $event->server, 'guild' => $event->guild, 'message' => $event->message,
+                'first_seen_at' => $event->first_seen_at, 'last_seen_at' => $event->last_seen_at,
+                'resolved_at' => $event->resolved_at,
+            ],
+        ], $pageItems);
+
+        $kinds = DB::table('ext_pterorelay_diagnostic_events')
+            ->select('kind')->distinct()->orderBy('kind')->pluck('kind')->all();
+
+        return new JsonResponse([
+            'kinds' => $kinds,
+            'data' => $items,
+            'current_page' => $page->currentPage(),
+            'last_page' => $page->lastPage(),
+            'per_page' => $page->perPage(),
+            'total' => $page->total(),
         ]);
     }
 
@@ -59,15 +130,26 @@ final class AdminController
         abort_if($response->status() === 401, 422, 'Discord rejected this token. Copy it again from the Developer Portal (Bot → Reset Token).');
         abort_unless($response->successful(), 502, 'Discord returned an unexpected error.');
         $application = $response->json();
+        $applicationId = is_array($application) ? ($application['id'] ?? null) : null;
+        $applicationName = is_array($application) ? ($application['name'] ?? null) : null;
+        abort_unless(
+            is_string($applicationId)
+            && preg_match('/^\\d{17,20}$/D', $applicationId) === 1
+            && is_string($applicationName)
+            && trim($applicationName) !== '',
+            502,
+            'Discord returned invalid application metadata.',
+        );
         $flags = (int) ($application['flags'] ?? 0);
+        $botName = data_get($application, 'bot.username');
 
         return new JsonResponse([
-            'application_id' => (string) ($application['id'] ?? ''),
-            'name' => (string) ($application['name'] ?? ''),
-            'bot_name' => (string) ($application['bot']['username'] ?? ''),
+            'application_id' => $applicationId,
+            'name' => $applicationName,
+            'bot_name' => is_string($botName) ? $botName : '',
             // GATEWAY_MESSAGE_CONTENT (1 << 19) or GATEWAY_MESSAGE_CONTENT_LIMITED (1 << 18).
             'message_content' => ($flags & (1 << 19)) !== 0 || ($flags & (1 << 18)) !== 0,
-            'invite_url' => self::inviteUrl((string) ($application['id'] ?? '')),
+            'invite_url' => self::inviteUrl($applicationId),
         ]);
     }
 
@@ -99,7 +181,8 @@ final class AdminController
 
     public function createAgent(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:80', 'regex:/.*\\S.*/']]);
+        $data['name'] = trim($data['name']);
         $secret = bin2hex(random_bytes(32));
         $agent = Agent::query()->create([
             'public_id' => (string) Str::uuid(),
