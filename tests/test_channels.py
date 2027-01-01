@@ -33,6 +33,12 @@ class EventChannelTests(unittest.TestCase):
         with temp_config({"servers": {"s1": {"event_channels": {"server_status": "30"}}}}):
             self.assertEqual(m_channels.event_channel_id("s1", "server_status", binding), "55")
 
+    def test_server_start_and_stop_have_independent_channels(self):
+        binding = {"event_channels": {"server_ready": "55", "server_stop": "66"}}
+        with temp_config({}):
+            self.assertEqual(m_channels.event_channel_id("s1", "server_ready", binding), "55")
+            self.assertEqual(m_channels.event_channel_id("s1", "server_stop", binding), "66")
+
     def test_a_configured_status_channel_wins(self):
         with temp_config({"servers": {"s1": {"event_channels": {"server_status": "50"}}}}):
             self.assertEqual(m_channels.event_channel_id("s1", "server_status", {"notification_channel_id": "30"}), "50")
