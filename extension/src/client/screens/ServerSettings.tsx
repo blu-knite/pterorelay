@@ -234,7 +234,11 @@ function syncCustomTriggerOutput(trigger: CustomTrigger, output: EventOutput): C
 
 /** Canonical output wins when loading old trigger objects that contain conflicting legacy fields. */
 function normalizeCustomTrigger(trigger: CustomTrigger): CustomTrigger {
-    return trigger.output ? syncCustomTriggerOutput(trigger, trigger.output) : trigger;
+    // Older exports stored a chat/notification destination. Channel routing now lives in
+    // event_channels under the trigger ID, so discard that obsolete field on load/save.
+    const normalized = { ...trigger } as CustomTrigger & { destination?: unknown };
+    delete normalized.destination;
+    return normalized.output ? syncCustomTriggerOutput(normalized, normalized.output) : normalized;
 }
 
 function CustomTriggersEditor({ value, onChange, disabled, channels, channelValues, onChannel }: {
@@ -603,8 +607,13 @@ function overridesFrom(defaults: AdapterConfig, form: Advanced): AdapterConfig |
     PATTERN_KEYS.forEach((key) => { if (form.patterns[key] !== base.patterns[key]) patterns[key] = form.patterns[key]; });
     if (Object.keys(patterns).length) input.patterns = patterns;
     if (form.ignore !== base.ignore) input.ignore = form.ignore.split('\n').map((line) => line.trim()).filter(Boolean);
-    const customTriggers = JSON.parse(form.custom_triggers || '[]') as CustomTrigger[];
-    if (!Array.isArray(customTriggers)) throw new Error('Custom triggers must be a JSON array.');
+    const parsedTriggers = JSON.parse(form.custom_triggers || '[]') as CustomTrigger[];
+    if (!Array.isArray(parsedTriggers)) throw new Error('Custom triggers must be a JSON array.');
+    const customTriggers = parsedTriggers.map((trigger) => {
+        const normalized = { ...trigger } as CustomTrigger & { destination?: unknown };
+        delete normalized.destination;
+        return normalized;
+    });
     const baseTriggers = defaults.in?.custom_triggers ?? [];
     const baseById = new Map<string, (typeof baseTriggers)[number]>();
     const currentById = new Map<string, CustomTrigger>();
