@@ -446,7 +446,7 @@ test('linking leaves the relay off for users who may not read or command the con
     expect($binding->game_adapter)->toBeNull()->and((bool) $binding->chat_enabled)->toBeFalse();
 });
 
-test('two servers cannot both relay into the integration channel', function (): void {
+test('event routing does not depend on a shared integration channel', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     [, $other] = $this->generateTestAccount();
     channel($this->guild, '444444444444444444', 'integration');
@@ -454,23 +454,27 @@ test('two servers cannot both relay into the integration channel', function (): 
     Support::bind($other, $this->guild);
     $binding = Support::bind($server, $this->guild, ['chat_enabled' => false]);
 
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration())->assertUnprocessable();
-    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration(['chat_enabled' => false]))->assertNoContent();
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'event_channels' => ['moderation-kick' => '444444444444444444'],
+    ]))->assertNoContent();
+
+    expect(json_decode(DB::table('ext_pterorelay_server_guild')->where('id', $binding)->value('event_channels'), true))
+        ->toBe(['moderation-kick' => '444444444444444444']);
 });
 
-test('linking leaves the relay off when another server relays into the integration channel', function (): void {
+test('linking enables the relay even when no guild-wide integration channel is configured', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     [, $other] = $this->generateTestAccount();
     $this->agent->forceFill(['adapters' => json_encode([
         ['id' => 'minecraft-java', 'match' => ['eggs' => [$server->egg->name]], 'defaults' => ['out' => ['template' => 'tellraw @a {json}']]],
     ])])->save();
-    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['integration_channel_id' => '444444444444444444']);
+    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['integration_channel_id' => null]);
     Support::bind($other, $this->guild);
     linkCode($this->guild);
 
     $id = $this->actingAs($owner)->postJson(settingsUrl($server), ['code' => 'ABCDE23456'])->assertCreated()->json('id');
 
-    expect((bool) DB::table('ext_pterorelay_server_guild')->where('id', $id)->value('chat_enabled'))->toBeFalse();
+    expect((bool) DB::table('ext_pterorelay_server_guild')->where('id', $id)->value('chat_enabled'))->toBeTrue();
 });
 
 test('the owner sees which chat channels other servers use, without their names', function (): void {
