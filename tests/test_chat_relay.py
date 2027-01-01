@@ -153,7 +153,7 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
             await m_console.relay_server_console("abcd1234", [binding()])
         client.logs.assert_not_awaited()
 
-    async def test_server_lifecycle_events_use_the_server_status_channel(self):
+    async def test_server_lifecycle_events_use_independent_event_channels(self):
         channel = discord.TextChannel.__new__(discord.TextChannel)
         relay = SimpleNamespace(post_event=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock(), post_custom=AsyncMock())
         looked_up = []
