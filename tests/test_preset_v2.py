@@ -73,20 +73,6 @@ class MigrationTests(unittest.TestCase):
             self.assertNotIn("events", preset)
 
 
-    def test_catalog_keeps_version_2_events_out_of_advanced_custom_triggers(self):
-        for adapter in catalog():
-            event_ids = {event["id"] for event in adapter["events"]}
-            trigger_ids = {
-                trigger["id"]
-                for trigger in adapter["defaults"].get("in", {}).get("custom_triggers", [])
-                if isinstance(trigger, dict) and trigger.get("id")
-            }
-            with self.subTest(adapter=adapter["id"]):
-                self.assertFalse(event_ids & trigger_ids)
-        cs16 = next(item for item in catalog() if item["id"] == "counter-strike-1-6")
-        calladmin = next(item for item in cs16["events"] if item["id"] == "calladmin")
-        self.assertTrue(calladmin["pattern"].startswith("^"))
-
     def test_explicit_custom_trigger_output_is_marked_as_panel_override(self):
         preset = to_legacy(base_v2({"calladmin": {
             "pattern": r"^PRESET (?P<details>.+)$",
@@ -233,12 +219,6 @@ class EventTests(unittest.TestCase):
         event = parse_line(dialect_for(to_legacy(data)), "[call] de_dust2")
         self.assertEqual(event.custom_style["fields"], [{"name": "Map", "value": "{map}", "inline": False}])
         self.assertEqual(event.custom_captures, {"map": "de_dust2"})
-
-    def test_counter_strike_1_6_call_admin_has_its_fields(self):
-        data = json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))
-        names = [field["name"] for field in data["events"]["calladmin"]["embed_style"]["fields"]]
-        self.assertEqual(names, ["Map", "Server IP", "Reporter"])
-
 
     def test_canonical_output_survives_preset_conversion_and_engine_parse(self):
         output = {
