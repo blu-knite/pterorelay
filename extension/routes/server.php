@@ -88,7 +88,8 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->disabled_features = $decode($binding->disabled_features) ?? [];
         // Migrate per-server legacy channel columns into the canonical event map for display.
         // Guild-wide integration/notification defaults are deliberately not consulted.
-        $eventChannels = $decode($binding->event_channels) ?? [];
+        $decodedChannels = $decode($binding->event_channels);
+        $eventChannels = is_array($decodedChannels) ? $decodedChannels : [];
         if (!isset($eventChannels['chat']) && $binding->chat_channel_id) {
             $eventChannels['chat'] = (string) $binding->chat_channel_id;
         }
