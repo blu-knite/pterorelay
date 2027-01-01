@@ -1,15 +1,13 @@
-"""Which Discord channel each event posts to.
+"""Resolve the explicitly configured Discord channel for each event.
 
-Every event can have its own channel, stored in config.json under servers.<id>.event_channels.
-An event without one falls back to the binding's chat channel. Server status messages (start,
-stop, crash) fall back to the notification channel, then to the Discord server's notification
-channel.
+Panel event_channels take precedence over the agent's per-server event_channels. Events without
+an assigned channel are not delivered; there are no shared chat or notification fallbacks.
 """
 
 import logging
 
 from utils import config_store as m_config
-from utils import state as m_state
+
 
 logger = logging.getLogger("ptero-bot")
 
@@ -27,7 +25,12 @@ def configured_channel(server_id: str, event: str) -> str | None:
 
 
 def event_channel_id(server_id: str, event: str, binding: dict) -> str | None:
-    """The channel id this event posts to for one Discord binding, or None.
+    """Return the explicitly selected channel for this event, or None when it has none."""
+    panel = binding.get("event_channels")
+    if isinstance(panel, dict) and panel.get(event):
+        return str(panel[event])
+    configured = configured_channel(server_id, event)
+    return str(configured) if configured else None
 
     A channel set in the panel for this event wins; then the local settings; then the defaults.
     """
