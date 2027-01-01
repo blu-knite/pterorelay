@@ -8,7 +8,7 @@ type PatternKey = 'chat' | 'broadcast' | 'join' | 'leave' | 'advancement' | 'dea
 type OutConfig = { template?: string | null; style?: string; escape?: string; max_length?: number; label?: string; strip?: string | null };
 type InConfig = { strip_ansi?: boolean; line_prefix?: string | null; patterns?: Partial<Record<PatternKey, string | null>>; ignore?: string[]; custom_triggers?: Array<{
     id: string; name: string; enabled: boolean; pattern: string; message?: string;
-    format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification';
+    format?: 'plain' | 'embed' | 'webhook';
     color?: string; cooldown?: number; priority?: number; remove?: boolean; embed_style?: EventStyle;
     webhook?: { name?: string; icon?: string }; output?: EventOutput;
 }> };
@@ -237,8 +237,10 @@ function normalizeCustomTrigger(trigger: CustomTrigger): CustomTrigger {
     return trigger.output ? syncCustomTriggerOutput(trigger, trigger.output) : trigger;
 }
 
-function CustomTriggersEditor({ value, onChange, disabled }: {
+function CustomTriggersEditor({ value, onChange, disabled, channels, channelValues, onChannel }: {
     value: string; onChange: (value: string) => void; disabled?: boolean;
+    channels: { discord_id: string; name: string; can_send: boolean }[];
+    channelValues: Record<string, string>; onChannel: (key: string, value: string) => void;
 }) {
     let triggers: CustomTrigger[] = [];
     let parseError = '';
@@ -273,19 +275,21 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
                     <label className="prelay:grid prelay:gap-1">Console pattern
                         <input className={monoClass} maxLength={500} disabled={disabled} value={trigger.pattern ?? ''} onChange={(event) => patch(index, { pattern: event.target.value })} />
                     </label>
-                    <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-3">
+                    <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
                         <label className="prelay:flex prelay:items-center prelay:gap-2">
                             <input type="checkbox" disabled={disabled} checked={trigger.enabled !== false} onChange={(event) => patch(index, { enabled: event.target.checked })} /> Enabled
-                        </label>
-                        <label className="prelay:grid prelay:gap-1">Destination
-                            <select className={fieldClass} disabled={disabled} value={trigger.destination ?? 'chat'} onChange={(event) => patch(index, { destination: event.target.value as 'chat' | 'notification' })}>
-                                <option value="chat">Chat channel</option><option value="notification">Notification channel</option>
-                            </select>
                         </label>
                         <label className="prelay:grid prelay:gap-1">Cooldown (seconds)
                             <input className={fieldClass} type="number" min={0} max={3600} disabled={disabled} value={trigger.cooldown ?? 0} onChange={(event) => patch(index, { cooldown: Number(event.target.value) })} />
                         </label>
                     </div>
+                    <label className="prelay:grid prelay:gap-1">Discord channel
+                        <select className={fieldClass} value={channelValues[trigger.id] ?? ''} disabled={disabled}
+                            onChange={(event) => onChannel(trigger.id, event.target.value)}>
+                            <option value="">Select a channel</option>
+                            {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
+                        </select>
+                    </label>
                     <label className="prelay:grid prelay:gap-1">Priority (-100 to 100)
                         <input className={fieldClass} type="number" min={-100} max={100} disabled={disabled} value={trigger.priority ?? 0} onChange={(event) => patch(index, { priority: Number(event.target.value) })} />
                     </label>
@@ -298,7 +302,7 @@ function CustomTriggersEditor({ value, onChange, disabled }: {
             <button type="button" disabled={disabled || triggers.length >= 50} className="prelay:w-fit prelay:text-sm prelay:underline"
                 onClick={() => update([...triggers, {
                     id: `custom-${Date.now()}`, name: 'Custom event', enabled: true, pattern: '<{player}> {message}',
-                    message: '{line}', format: 'plain', destination: 'chat', cooldown: 0, priority: 0,
+                    message: '{line}', format: 'plain', cooldown: 0, priority: 0,
                     output: { format: 'plain', message: { content: '{line}' }, sender: { mode: 'bot' } },
                 }])}>Add custom trigger</button>
             <details className="prelay:text-sm">
@@ -322,8 +326,7 @@ function EventTriggerRow({ event, enabled, disabled, onToggle, channels, channel
     const isChat = event.id === 'chat';
     const value = channelValues[event.id] ?? '';
     const title = output.embed?.title || style.title || humanEventName(event.id);
-    const channelName = value && channels.some((channel) => channel.discord_id === value)
-        ? channels.find((channel) => channel.discord_id === value)?.name : 'chat channel';
+    const channelName = value ? channels.find((channel) => channel.discord_id === value)?.name ?? 'Unknown channel' : 'No channel selected';
     const summary = [isChat ? 'Game chat' : output.format === 'embed' ? 'Embed' : 'Plain message', channelName ?? 'chat channel',
         output.sender?.mode === 'webhook' ? (output.sender.name || (isChat ? 'Player identity' : 'Webhook')) : 'Bot'].join(' · ');
     return (
@@ -347,13 +350,13 @@ function EventTriggerRow({ event, enabled, disabled, onToggle, channels, channel
                         onChange={(change) => onPattern(change.target.value)} />
                 </label>}
                 <EventOutputEditor value={output} onChange={onOutput} disabled={disabled} />
-                {!isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
+                <label className="prelay:grid prelay:gap-1 prelay:text-sm">
                     <span className="prelay:text-muted-foreground">Discord channel</span>
                     <select className={fieldClass} value={value} disabled={disabled} onChange={(change) => onChannel(event.id, change.target.value)}>
-                        <option value="">Default (chat channel)</option>
+                        <option value="">Select a channel</option>
                         {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
                     </select>
-                </label>}
+                </label>
                 {isChat && <label className="prelay:grid prelay:gap-1 prelay:text-sm">
                     <span className="prelay:text-muted-foreground">Chat pattern (empty uses the preset's)</span>
                     <input className={fieldClass} disabled={disabled} maxLength={500} value={chatPattern} onChange={(change) => onChatPattern(change.target.value)} />
@@ -987,7 +990,10 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
                 </div>
                 <div className="prelay:grid prelay:gap-2 prelay:text-sm">
                     <span className="prelay:font-medium">Custom console triggers</span>
-                    <CustomTriggersEditor value={form.custom_triggers} disabled={saving} onChange={(value) => setForm((current) => ({ ...current, custom_triggers: value }))} />
+                    <CustomTriggersEditor value={form.custom_triggers} disabled={saving}
+                        channels={channels} channelValues={eventChannels}
+                        onChannel={(key, value) => setEventChannels((current) => ({ ...current, [key]: value }))}
+                        onChange={(value) => setForm((current) => ({ ...current, custom_triggers: value }))} />
                 </div>
                 <p className="prelay:text-xs prelay:text-muted-foreground">Patterns are written like the console line: <code>{'<{player}> {message}'}</code> or <code>{'{player} joined the game'}</code>. Placeholders: <code>{'{player}'}</code>, <code>{'{message}'}</code>, <code>{'{rank}'}</code>, <code>{'{*}'}</code> (anything). Separate alternatives with <code>||</code>. Start with <code>^</code> or <code>re:</code> to use a regular expression.</p>
                 <label className="prelay:grid prelay:gap-1 prelay:text-sm"><span>Line prefix to strip (<code>auto</code> removes common timestamps)</span>
