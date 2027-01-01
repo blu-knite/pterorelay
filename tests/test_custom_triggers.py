@@ -152,6 +152,12 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(channel, self.chat)
         self.assertEqual((embed.description, embed.colour.value), ("Ender on My Server", 0x112233))
 
+    async def test_custom_trigger_uses_its_own_channel_id(self):
+        await self.deliver(event_channels={"t": "20"}, color="#112233")
+        channel, embed = self.relay.post_embed.await_args.args
+        self.assertIs(channel, self.notify)
+        self.assertEqual(embed.description, "Ender on My Server")
+
     async def test_embed_fields_fill_from_the_line_and_skip_missing_values(self):
         await self.deliver(
             pattern="re:^boss (?P<reporter>\\S+) (?P<reporter_steamid>\\S+) (?P<map>\\S+)$",
