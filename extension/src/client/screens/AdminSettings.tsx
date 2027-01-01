@@ -4,7 +4,7 @@ import AgentDeploy from '../AgentDeploy';
 import { Diagnostics, type AgentInfo, type OverviewInfo } from '../Diagnostics';
 
 type Agent = AgentInfo;
-type Overview = OverviewInfo & { agents: Agent[]; guilds: Guild[] };
+type Overview = OverviewInfo & { agents: Agent[] };
 
 export default function AdminSettings() {
     const { t } = useExtensionTranslation('messages');
