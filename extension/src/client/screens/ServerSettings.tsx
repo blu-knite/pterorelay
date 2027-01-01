@@ -257,6 +257,14 @@ function CustomTriggersEditor({ value, onChange, disabled, channels, channelValu
     const update = (next: CustomTrigger[]) => onChange(JSON.stringify(next, null, 2));
     const patch = (index: number, values: Partial<CustomTrigger>) =>
         update(triggers.map((trigger, position) => position === index ? { ...trigger, ...values } : trigger));
+    const changeId = (index: number, nextId: string) => {
+        const previousId = triggers[index]?.id;
+        if (previousId && previousId !== nextId && channelValues[previousId]) {
+            onChannel(previousId, '');
+            onChannel(nextId, channelValues[previousId]);
+        }
+        patch(index, { id: nextId });
+    };
     return <div className="prelay:grid prelay:gap-3">
         {parseError ? <div className="prelay:grid prelay:gap-2">
             <p className="prelay:text-sm prelay:text-destructive">Invalid trigger JSON: {parseError}. Fix it below before editing triggers.</p>
@@ -268,7 +276,7 @@ function CustomTriggersEditor({ value, onChange, disabled, channels, channelValu
                 <div className="prelay:grid prelay:gap-2">
                     <div className="prelay:grid prelay:gap-2 prelay:sm:grid-cols-2">
                         <label className="prelay:grid prelay:gap-1">ID
-                            <input className={fieldClass} maxLength={64} disabled={disabled} value={trigger.id ?? ''} onChange={(event) => patch(index, { id: event.target.value })} />
+                            <input className={fieldClass} maxLength={64} disabled={disabled} value={trigger.id ?? ''} onChange={(event) => changeId(index, event.target.value)} />
                         </label>
                         <label className="prelay:grid prelay:gap-1">Event name
                             <input className={fieldClass} maxLength={80} disabled={disabled} value={trigger.name ?? ''} onChange={(event) => patch(index, { name: event.target.value })} />
@@ -298,7 +306,7 @@ function CustomTriggersEditor({ value, onChange, disabled, channels, channelValu
                     <EventOutputEditor value={customTriggerOutput(trigger)} disabled={disabled}
                         onChange={(output) => patch(index, syncCustomTriggerOutput(trigger, output))} />
                     <button type="button" disabled={disabled} className="prelay:w-fit prelay:text-sm prelay:text-destructive prelay:underline"
-                        onClick={() => update(triggers.filter((_, position) => position !== index))}>Remove trigger</button>
+                        onClick={() => { onChannel(trigger.id, ''); update(triggers.filter((_, position) => position !== index)); }}>Remove trigger</button>
                 </div>
             </details>)}
             <button type="button" disabled={disabled || triggers.length >= 50} className="prelay:w-fit prelay:text-sm prelay:underline"
