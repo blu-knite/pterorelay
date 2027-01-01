@@ -757,11 +757,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
     const [suggestMessage, setSuggestMessage] = useState('');
     const [saving, setSaving] = useState(false);
     const channels = binding.available_channels;
-    const chosenChannel = channels.find((channel) => channel.discord_id === binding.integration_channel_id);
-    // Every game server needs its own chat channel; the panel refuses one another server relays into.
-    const usedChannels = binding.used_channels ?? [];
-    const channelTaken = Boolean(binding.integration_channel_id) && usedChannels.includes(binding.integration_channel_id ?? '');
-    const takenText = 'This channel is also used by another server; pick one for this server.';
 
     const toggleRelay = () => {
         const next = !chatEnabled;
@@ -770,13 +765,10 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
         setChatEnabled(next);
     };
     const relay: { tone: 'on' | 'off' | 'warn'; text: string } = !chatEnabled
-        ? { tone: 'off', text: 'Off. Turn it on to relay chat, joins, deaths and server events between Discord and the game.' }
+        ? { tone: 'off', text: 'Off. Turn it on to relay enabled events between Discord and the game.' }
         : !adapter
             ? { tone: 'warn', text: 'Select the game below to start relaying.' }
-            : !chosenChannel
-                ? { tone: 'warn', text: 'This Discord server has no integration channel yet. Ask an administrator to set one.' }
-                : channelTaken ? { tone: 'warn', text: takenText }
-                : { tone: 'on', text: `Relaying ${adapter.name} chat and events with #${chosenChannel.name}.` };
+            : { tone: 'on', text: `Relaying ${adapter.name}. Each event uses its own selected Discord channel.` };
     // True once any editor state differs from what the server stored; gates the Save button.
     const dirty = chatEnabled !== binding.chat_enabled
         || (adapterId || null) !== binding.game_adapter
@@ -939,7 +931,6 @@ function IntegrationEditor({ base, binding, canConsole, onSaved }: { base: strin
             <div><button type="button" className="prelay:w-fit prelay:text-sm prelay:underline prelay:disabled:opacity-50" disabled={saving}
                 onClick={() => setColors({ ...EVENT_DEFAULTS })}>Reset colours to defaults</button></div>
         </>}
-        {chatEnabled && chosenChannel && !chosenChannel.can_webhook && <p className="prelay:text-sm prelay:text-muted-foreground">Without the Manage Webhooks permission, game messages are posted by the bot instead of under the player's name.</p>}
         {adapter && <div className="prelay:grid prelay:gap-3">
             <button type="button" className="prelay:w-fit prelay:text-sm prelay:underline" onClick={() => setShowAdvanced(!showAdvanced)}>{showAdvanced ? 'Hide' : 'Show'} advanced console settings</button>
             {showAdvanced && <div className="prelay:grid prelay:gap-3">
