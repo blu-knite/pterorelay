@@ -36,7 +36,6 @@ class CapabilityTests(unittest.TestCase):
         self.assertIn("chat", [trigger["id"] for trigger in legacy["in"]["custom_triggers"]])
 
 
-class EventCardTests(unittest.TestCase):
 class EventOverrideTests(unittest.TestCase):
     def test_override_of_a_built_in_event_moves_it_to_an_embed_without_double_posting(self):
         from adapters.registry import resolve
