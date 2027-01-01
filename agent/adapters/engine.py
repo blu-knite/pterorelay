@@ -35,7 +35,6 @@ EVENT_KINDS = ("broadcast", "chat", "join", "leave", "advancement", "death", "se
 # Custom triggers: what a trigger may post, and where. Captured game text is untrusted, so it is
 # escaped before it goes into the template (a player called `[x](http://...)` stays plain text).
 CUSTOM_FORMATS = ("embed", "plain", "webhook")
-CUSTOM_DESTINATIONS = ("chat", "notification")
 MAX_CUSTOM_TRIGGERS = 50
 MARKUP_RE = re.compile(r"([\\*_~`|>\[\]()#])")
 # Markup our own formatters put before the label (Terraria tags, Unity rich text, § codes).
@@ -86,7 +85,6 @@ class GameEvent:
     custom_color: str | None = None
     custom_cooldown: float = 0
     custom_name: str | None = None
-    custom_destination: str = "chat"
     custom_style: dict | None = None  # embed title, footer and thumbnail templates
     custom_webhook: dict | None = None  # webhook name and icon templates
     custom_captures: dict | None = None  # the named captures of the matching line
@@ -318,7 +316,6 @@ def build_dialect(data: dict) -> Dialect:
             "id": trigger_id, "name": name,
             "message": str(item.get("message") or "{line}")[:1800],
             "format": item.get("format") if item.get("format") in CUSTOM_FORMATS else "embed",
-            "destination": item.get("destination") if item.get("destination") in CUSTOM_DESTINATIONS else "chat",
             "priority": priority,
             "color": item.get("color") if isinstance(item.get("color"), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", item.get("color")) else None,
             "cooldown": max(0, min(3600, cooldown)),
@@ -462,7 +459,6 @@ def parse_line(dialect: Dialect, line: str) -> GameEvent | None:
             custom_captures={key: value for key, value in groups.items() if value is not None},
             custom_format=config["format"], custom_color=config["color"],
             custom_cooldown=config["cooldown"], custom_name=config["name"],
-            custom_destination=config["destination"],
             custom_style=config["embed_style"], custom_webhook=config["webhook"],
             custom_output=copy.deepcopy(config["output"]) if isinstance(config.get("output"), dict) else None,
             custom_output_override=bool(config.get("output_override")),
