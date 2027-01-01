@@ -83,7 +83,8 @@ class EngineTests(unittest.TestCase):
 
 def fake_binding(d, **extra):
     channels = {"chat": "10", "join": "10", "leave": "10", "death": "10",
-                "advancement": "10", "broadcast": "10", "server_status": "10", "t": "10"}
+                "advancement": "10", "broadcast": "10", "server_ready": "10", "server_stop": "10",
+                "server_status": "10", "t": "10"}
     return {"id": "b1", "dialect": d, "event_channels": channels, "guild_id": "g1", **extra}
 
 
