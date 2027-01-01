@@ -358,7 +358,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         ];
     }
     foreach (array_keys($eventChannels) as $event) {
-        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
+        abort_unless(preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/i', (string) $event) === 1, 422, 'Unknown event or trigger ID.');
     }
     foreach ($eventChannels as $channel) {
         abort_unless(
