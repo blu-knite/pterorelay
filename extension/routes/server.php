@@ -221,7 +221,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'adapter_config.in.ignore.*' => ['string', 'max:500'],
         'adapter_config.in.custom_triggers' => ['sometimes', 'array', 'max:50'],
         'adapter_config.in.custom_triggers.*' => ['array:id,name,enabled,pattern,message,format,destination,color,cooldown,priority,remove,embed_style,webhook,output'],
-        'adapter_config.in.custom_triggers.*.id' => ['required', 'string', 'distinct', 'max:64'],
+        'adapter_config.in.custom_triggers.*.id' => ['required', 'string', 'distinct', 'regex:/^[a-z0-9][a-z0-9_-]{0,63}$/i'],
         'adapter_config.in.custom_triggers.*.name' => ['sometimes', 'nullable', 'string', 'max:80'],
         'adapter_config.in.custom_triggers.*.enabled' => ['sometimes', 'boolean'],
         'adapter_config.in.custom_triggers.*.pattern' => ['sometimes', 'string', 'max:500'],
@@ -319,9 +319,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         422,
         'Unknown game adapter.',
     );
-    // Every game server relays into its own channel. The other server is not named: it may belong
-    // to another customer in the same Discord server. Without any channel the UI warns instead.
-    $resolvedChannel = $binding->integration_channel_id;
+    // Channel routing is entirely per event/trigger. No shared chat or notification channel is used.
     $eventChannels = array_filter($data['event_channels'] ?? [], fn ($channel): bool => $channel !== null && $channel !== '');
     $template = trim((string) ($data['chat_in_options']['template'] ?? ''));
     abort_if($template !== '' && !str_contains($template, '{message}'), 422, 'The chat message template must include {message}.');
@@ -348,7 +346,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         ], fn ($value): bool => $value !== null), JSON_THROW_ON_ERROR);
     }
     foreach (array_keys($data['adapter_config']['events'] ?? []) as $event) {
-        abort_unless(preg_match('/^[a-z][a-z0-9_]{0,31}$/', (string) $event) === 1, 422, 'Unknown event.');
+        abort_unless(preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/i', (string) $event) === 1, 422, 'Unknown event.');
     }
     $eventSenders = [];
     foreach ($data['event_senders'] ?? [] as $event => $sender) {
@@ -370,13 +368,6 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
             'A channel does not belong to this Discord server.',
         );
     }
-    if ((bool) $data['chat_enabled'] && $resolvedChannel !== null
-        && in_array((string) $resolvedChannel, $usedChannels((int) $binding->guild_id, $bindingId), true)) {
-        $name = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)
-            ->where('discord_id', $resolvedChannel)->value('name');
-        abort(422, '#'.($name ?? $resolvedChannel).' is already used for chat by another server. Pick a channel for this server.');
-    }
-
     // The broadcast command runs on the server console for every Discord message. The game decides
     // the default command (and which characters are stripped from chat), so changing either needs
     // the console permission in Pterodactyl.
@@ -464,14 +455,11 @@ Route::post('/settings', function (Request $request, Server $server) use ($isAdm
             ->where('guild.id', $data['guild_id'])->value('agent.adapters'));
         $suggested = is_array($catalog) && $request->user()->can('control.console', $server) ? $suggestAdapter($catalog, $server) : null;
         $relay = $suggested !== null && $request->user()->can('websocket.connect', $server);
-        // The new link has no channel of its own yet. When another server already relays into the
-        // integration channel, the relay stays off (the game is still set) until the user picks a
-        // channel for this one.
-        $integrationChannel = DB::table('ext_pterorelay_guilds')->where('id', $data['guild_id'])->value('integration_channel_id');
-        $channelTaken = $integrationChannel !== null && in_array((string) $integrationChannel, $usedChannels($data['guild_id']), true);
+        // Event delivery no longer depends on a guild-wide integration or notification channel.
+        // Each event is configured with its own channel after the game preset is selected.
         $bindingId = DB::table('ext_pterorelay_server_guild')->insertGetId([
             'server_id' => $server->id, 'guild_id' => $data['guild_id'], 'enabled' => true,
-            'game_adapter' => $relay ? $suggested['id'] : null, 'chat_enabled' => $relay && !$channelTaken,
+            'game_adapter' => $relay ? $suggested['id'] : null, 'chat_enabled' => $relay,
             'created_at' => now(), 'updated_at' => now(),
         ]);
 
