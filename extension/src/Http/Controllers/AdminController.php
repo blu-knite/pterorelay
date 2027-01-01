@@ -40,11 +40,6 @@ final class AdminController
                     'last_seen_at' => $agent->last_seen_at?->toAtomString(), 'server_uuid' => $agent->server_uuid,
                     'bot' => $decode($agent->bot), 'diagnostics' => $decode($agent->diagnostics),
                 ]),
-            'guilds' => DB::table('ext_pterorelay_guilds')->get()->map(function (object $guild): object {
-                $guild->channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $guild->id)->orderBy('position')
-                    ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
-                return $guild;
-            }),
         ]);
     }
 
