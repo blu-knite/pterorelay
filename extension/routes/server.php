@@ -65,8 +65,13 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
         ->join('ext_pterorelay_agents as agent', 'agent.id', '=', 'guild.agent_id')
         ->where('binding.server_id', $server->id)
-        ->select('binding.*', 'guild.discord_id', 'guild.name as guild_name', 'guild.left_at as guild_left_at',
-            'agent.adapters', 'agent.last_seen_at as agent_last_seen_at')->get();
+        ->select(
+            'binding.id', 'binding.guild_id', 'binding.game_adapter', 'binding.chat_enabled',
+            'binding.event_colors', 'binding.disabled_features', 'binding.adapter_config',
+            'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
+            'guild.discord_id', 'guild.name as guild_name', 'guild.left_at as guild_left_at',
+            'agent.adapters', 'agent.last_seen_at as agent_last_seen_at',
+        )->get();
     $iso = static fn (mixed $value): ?string => $value === null ? null : \Carbon\CarbonImmutable::parse($value)->toAtomString();
     foreach ($bindings as $binding) {
         // The agent heartbeats every 30 s; three missed heartbeats count as offline.
