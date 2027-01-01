@@ -477,6 +477,23 @@ test('linking enables the relay even when no guild-wide integration channel is c
     expect((bool) DB::table('ext_pterorelay_server_guild')->where('id', $id)->value('chat_enabled'))->toBeTrue();
 });
 
+test('saving per-event channels clears legacy per-binding channel columns', function (): void {
+    [$owner, $server] = $this->generateTestAccount();
+    $binding = Support::bind($server, $this->guild, [
+        'chat_channel_id' => '555555555555555555',
+        'notification_channel_id' => '666666666666666666',
+    ]);
+
+    $this->actingAs($owner)->putJson(settingsUrl($server, "/{$binding}/integration"), integration([
+        'event_channels' => null,
+    ]))->assertNoContent();
+
+    $stored = DB::table('ext_pterorelay_server_guild')->where('id', $binding)->first();
+    expect($stored->chat_channel_id)->toBeNull()
+        ->and($stored->notification_channel_id)->toBeNull()
+        ->and($stored->event_channels)->toBeNull();
+});
+
 test('server settings do not expose obsolete guild-wide channel fields', function (): void {
     [$owner, $server] = $this->generateTestAccount();
     Support::bind($server, $this->guild, [
