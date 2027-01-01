@@ -50,6 +50,14 @@ The machine-readable contract is
   `sender.name` and `sender.avatar_url` customize the webhook identity when webhook mode is
   selected. They do not change the embed author; those are separate Discord concepts.
 - Event-specific channel routing and enabled state stay outside `output`.
+- Channel routing is stored separately in the binding's `event_channels` map. Built-in events use
+  their event IDs, and custom triggers use their stable trigger IDs; display names do not affect
+  routing. The `chat` event uses the same selected channel for Discord-to-game chat.
+- Every event requires its own selected channel. There is no guild-wide chat or notification
+  fallback. New server start and stop events use `server_ready` and `server_stop` independently;
+  the old `server_status` key is read only as a migration fallback.
+- The legacy custom-trigger `destination` field (`chat` / `notification`) is ignored. Custom
+  trigger channels are selected through `event_channels[trigger.id]`.
 - Templates are expanded using the event's available placeholders before Discord delivery.
 - The agent must validate the final Discord payload against Discord limits and report a useful
   event-specific error rather than silently dropping invalid properties.
