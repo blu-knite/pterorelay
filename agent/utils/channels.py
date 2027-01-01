@@ -30,4 +30,13 @@ def event_channel_id(server_id: str, event: str, binding: dict) -> str | None:
     if isinstance(panel, dict) and panel.get(event):
         return str(panel[event])
     configured = configured_channel(server_id, event)
-    return str(configured) if configured else None
+    if configured:
+        return str(configured)
+    # Older installations stored start/stop together under server_status. Keep that as a
+    # migration fallback only; new panel settings write server_ready and server_stop separately.
+    if event in ("server_ready", "server_stop"):
+        if isinstance(panel, dict) and panel.get(STATUS_EVENT):
+            return str(panel[STATUS_EVENT])
+        legacy = configured_channel(server_id, STATUS_EVENT)
+        return str(legacy) if legacy else None
+    return None
