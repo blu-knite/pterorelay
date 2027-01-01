@@ -175,6 +175,7 @@ final readonly class AgentController
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
                 'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
+                'binding.chat_channel_id', 'binding.notification_channel_id',
                 // Address and mods URL remain legacy local settings; Discord channels are now
                 // exclusively configured per event in binding.event_channels.
                 'binding.address as legacy_address', 'binding.mods_url as legacy_mods_url',
@@ -185,7 +186,20 @@ final readonly class AgentController
                 $binding->adapter_config = self::decodeJson($binding->adapter_config);
                 $binding->event_colors = self::decodeJson($binding->event_colors);
                 $binding->disabled_features = self::decodeJson($binding->disabled_features) ?? [];
-                $binding->event_channels = self::decodeJson($binding->event_channels);
+                // Migrate old per-server channel columns into the canonical event map.
+                // Guild-wide channel defaults are never consulted.
+                $eventChannels = self::decodeJson($binding->event_channels) ?? [];
+                if (!isset($eventChannels['chat']) && $binding->chat_channel_id) {
+                    $eventChannels['chat'] = (string) $binding->chat_channel_id;
+                }
+                $legacyStatusChannel = $eventChannels['server_status'] ?? $binding->notification_channel_id;
+                if ($legacyStatusChannel) {
+                    $eventChannels['server_ready'] ??= (string) $legacyStatusChannel;
+                    $eventChannels['server_stop'] ??= (string) $legacyStatusChannel;
+                }
+                unset($eventChannels['server_status']);
+                $binding->event_channels = $eventChannels !== [] ? $eventChannels : null;
+                unset($binding->chat_channel_id, $binding->notification_channel_id);
                 $binding->event_senders = self::decodeJson($binding->event_senders);
                 $binding->chat_in_options = self::decodeJson($binding->chat_in_options);
                 $binding->chat_enabled = (bool) $binding->chat_enabled;
