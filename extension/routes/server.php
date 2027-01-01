@@ -411,6 +411,9 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
         'chat_enabled' => $data['chat_enabled'],
         'disabled_features' => empty($data['disabled_features']) ? null : json_encode(array_values($data['disabled_features']), JSON_THROW_ON_ERROR),
         'event_channels' => $eventChannels === [] ? null : json_encode($eventChannels, JSON_THROW_ON_ERROR),
+        // New per-event routing replaces the legacy per-binding channel columns.
+        'chat_channel_id' => null,
+        'notification_channel_id' => null,
         'adapter_config' => $config === null || $config === [] ? null : json_encode($config, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         'updated_at' => now(),
     ];
