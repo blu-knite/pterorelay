@@ -34,9 +34,7 @@ type Binding = {
     id: number; guild_name: string;
     available_channels: Channel[]; adapters: Adapter[]; game_adapter: string | null;
     adapter_config: AdapterConfig | null; event_colors: Partial<Record<EventKey, string>> | null;
-    chat_enabled: boolean; integration_channel_id: string | null;
-    /** Chat channels other relaying servers of this Discord server use; ids only. */
-    used_channels?: string[];
+    chat_enabled: boolean;
     disabled_features: string[];
     /** Discord channel per event or custom trigger ID. Missing channels disable delivery for that event. */
     event_channels?: Record<string, string> | null;
