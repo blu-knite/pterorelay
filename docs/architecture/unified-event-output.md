@@ -56,6 +56,10 @@ The machine-readable contract is
 - Every event requires its own selected channel. There is no guild-wide chat or notification
   fallback. New server start and stop events use `server_ready` and `server_stop` independently;
   the old `server_status` key is read only as a migration fallback.
+- During panel/agent migration, the old per-server `chat_channel_id` becomes
+  `event_channels.chat`, and the old per-server `notification_channel_id` becomes both
+  `server_ready` and `server_stop`. Guild-wide integration and notification defaults are not
+  imported or used.
 - The legacy custom-trigger `destination` field (`chat` / `notification`) is ignored. Custom
   trigger channels are selected through `event_channels[trigger.id]`.
 - Templates are expanded using the event's available placeholders before Discord delivery.
