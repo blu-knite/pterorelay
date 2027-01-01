@@ -153,7 +153,7 @@ class StateNotificationTests(unittest.IsolatedAsyncioTestCase):
         return channel
 
     async def notify(self, bindings, channels, guilds=None):
-        guilds = guilds if guilds is not None else {"1": {"id": 1, "locale": "en", "notification_channel_id": "900"}}
+        guilds = guilds if guilds is not None else {"1": {"id": 1, "locale": "en"}}
         with (
             patch.object(m_state, "AGENT_BINDINGS", {"4cb49f72": bindings}),
             patch.object(m_state, "AGENT_GUILDS", guilds),
@@ -165,7 +165,7 @@ class StateNotificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_posts_to_the_channel_resolved_for_the_binding(self):
         own, guild_default = self.channel(), self.channel()
-        await self.notify([{"guild_id": 1, "notification_channel_id": "555"}], {555: own, 900: guild_default})
+        await self.notify([{"guild_id": 1, "event_channels": {"server_ready": "555"}}], {555: own, 900: guild_default})
 
         own.send.assert_awaited_once()
         self.assertIn("Survival", own.send.await_args.args[0])
@@ -174,22 +174,23 @@ class StateNotificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_binding_without_a_channel_posts_nothing(self):
         guild_default = self.channel()
-        get_channel = await self.notify([{"guild_id": 1, "notification_channel_id": None}], {900: guild_default})
+        get_channel = await self.notify([{"guild_id": 1}], {900: guild_default})
 
         get_channel.assert_not_called()
         guild_default.send.assert_not_awaited()
 
-    async def test_older_panels_fall_back_to_the_guild_channel(self):
+    async def test_events_without_an_explicit_channel_do_not_use_the_guild_default(self):
         guild_default = self.channel()
-        await self.notify([{"guild_id": 1}], {900: guild_default})
+        get_channel = await self.notify([{"guild_id": 1}], {900: guild_default})
 
-        guild_default.send.assert_awaited_once()
+        get_channel.assert_not_called()
+        guild_default.send.assert_not_awaited()
 
     async def test_console_server_status_toggle_does_not_hide_notifications(self):
         # "Server start / stop" switches the console lines in the chat channel, not these.
         own = self.channel()
         await self.notify(
-            [{"guild_id": 1, "notification_channel_id": "555", "disabled_features": ["server_status"]}], {555: own},
+            [{"guild_id": 1, "event_channels": {"server_ready": "555"}, "disabled_features": ["server_status"]}], {555: own},
         )
 
         own.send.assert_awaited_once()
@@ -199,7 +200,7 @@ class StateNotificationTests(unittest.IsolatedAsyncioTestCase):
         guilds = {"1": {"id": 1, "locale": "en"}, "2": {"id": 2, "locale": "de"}}
         with patch.object(m_status, "translate", MagicMock(return_value="text")) as translate:
             await self.notify(
-                [{"guild_id": 1, "notification_channel_id": "555"}, {"guild_id": 2, "notification_channel_id": "556"}],
+                [{"guild_id": 1, "event_channels": {"server_ready": "555"}}, {"guild_id": 2, "event_channels": {"server_ready": "556"}}],
                 {555: first, 556: second}, guilds,
             )
 
