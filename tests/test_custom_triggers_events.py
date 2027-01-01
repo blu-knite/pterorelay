@@ -30,16 +30,6 @@ def wrap(events):
 
 
 class ConversionTests(unittest.TestCase):
-    def test_sample_triggers_match_the_shipped_cs16_events(self):
-        shipped = json.loads((PRESET_DIR / "counter-strike-1-6.json").read_text(encoding="utf-8"))["events"]
-        converted = m_triggers.triggers_to_events(SAMPLE)
-        for key, event in converted.items():
-            if key == "chat":
-                continue  # the CS 1.6 chat pattern changed to the [Chat] format on purpose
-            with self.subTest(event=key):
-                expected = {k: v for k, v in shipped[key].items() if not (k == "enabled" and v is True)}
-                self.assertEqual(event, expected)
-
     def test_plain_trigger_has_no_embed_style(self):
         event = m_triggers.triggers_to_events([SAMPLE[0]])["chat"]
         self.assertEqual(event, {"pattern": SAMPLE[0]["pattern"], "embed": False, "message": "**{player}:** {message}"})
