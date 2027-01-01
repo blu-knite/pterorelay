@@ -154,7 +154,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((embed.description, embed.colour.value), ("Ender on My Server", 0x112233))
 
     async def test_custom_trigger_uses_its_own_channel_id(self):
-        await self.deliver(event_channels={"t": "20"}, color="#112233")
+        await self.deliver(binding_extra={"event_channels": {"t": "20"}}, color="#112233")
         channel, embed = self.relay.post_embed.await_args.args
         self.assertIs(channel, self.notify)
         self.assertEqual(embed.description, "Ender on My Server")
@@ -267,14 +267,13 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.relay.post_custom.assert_awaited_once_with(self.chat, "T", "Ender on My Server", avatar_url=None)
 
     async def test_event_channel_setting_routes_the_event(self):
-        with temp_config({"servers": {"abcd1234": {"event_channels": {"T": "20"}}}}):
-            await self.deliver()
+        with temp_config({"servers": {"abcd1234": {"event_channels": {"t": "20"}}}}):
+            await self.deliver(binding_extra={"event_channels": {}})
         self.assertIs(self.relay.post_embed.await_args.args[0], self.notify)
 
-    async def test_event_without_its_own_channel_uses_the_chat_channel(self):
-        with temp_config({"servers": {"abcd1234": {"event_channels": {"other": "20"}}}}):
-            await self.deliver()
-        self.assertIs(self.relay.post_embed.await_args.args[0], self.chat)
+    async def test_event_without_its_own_channel_is_not_delivered(self):
+        await self.deliver(binding_extra={"event_channels": {}})
+        self.relay.post_embed.assert_not_awaited()
 
 
 if __name__ == "__main__":
