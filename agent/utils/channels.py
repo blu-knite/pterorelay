@@ -30,13 +30,17 @@ def event_channel_id(server_id: str, event: str, binding: dict) -> str | None:
     # This prevents stale local config values from resurrecting a channel the user cleared.
     if "event_channels" in binding:
         panel = binding.get("event_channels")
-        if isinstance(panel, dict) and panel.get(event):
+        if not isinstance(panel, dict) or not panel:
+            # An explicitly empty panel map means the user cleared all panel event routes.
+            return None
+        if panel.get(event):
             return str(panel[event])
         # Compatibility for older panel agents that still send server_status as one key.
-        if event in ("server_ready", "server_stop") and isinstance(panel, dict) and panel.get(STATUS_EVENT):
+        if event in ("server_ready", "server_stop") and panel.get(STATUS_EVENT):
             return str(panel[STATUS_EVENT])
-        return None
-    # Standalone agents without a panel binding can still use local per-server event settings.
+        # A non-empty map can contain only some event IDs. Keep local per-event settings
+        # available for events that have not been assigned a panel override.
+    # Standalone agents and unassigned events can use local per-server event settings.
     configured = configured_channel(server_id, event)
     if configured:
         return str(configured)
