@@ -188,7 +188,8 @@ final readonly class AgentController
                 $binding->disabled_features = self::decodeJson($binding->disabled_features) ?? [];
                 // Migrate old per-server channel columns into the canonical event map.
                 // Guild-wide channel defaults are never consulted.
-                $eventChannels = self::decodeJson($binding->event_channels) ?? [];
+                $decodedChannels = self::decodeJson($binding->event_channels);
+                $eventChannels = is_array($decodedChannels) ? $decodedChannels : [];
                 if (!isset($eventChannels['chat']) && $binding->chat_channel_id) {
                     $eventChannels['chat'] = (string) $binding->chat_channel_id;
                 }
