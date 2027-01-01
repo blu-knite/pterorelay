@@ -214,16 +214,27 @@ test('config syncs canonical preset overrides, custom triggers and disabled feat
         ->and($binding['disabled_features'])->toBe(['death', 'advancements']);
 });
 
-test('config resolves each server\'s notification channel over the Discord server\'s', function (): void {
+test('agent config does not expose guild-wide chat or notification channel defaults', function (): void {
     [, $other] = $this->generateTestAccount();
-    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['notification_channel_id' => '444444444444444444']);
-    Support::bind($this->server, $this->guild, ['notification_channel_id' => '555555555555555555']);
+    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update([
+        'integration_channel_id' => '444444444444444444',
+        'notification_channel_id' => '444444444444444445',
+    ]);
+    Support::bind($this->server, $this->guild, [
+        'chat_channel_id' => '555555555555555555',
+        'notification_channel_id' => '555555555555555556',
+    ]);
     Support::bind($other, $this->guild);
 
-    $servers = collect(agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json('servers'))->keyBy('uuid');
+    $payload = agentCall($this, $this->agent, 'GET', '/pterorelay-agent/config')->assertOk()->json();
+    $servers = collect($payload['servers'])->keyBy('uuid');
 
-    expect($servers[$this->server->uuid]['notification_channel_id'])->toBe('555555555555555555')
-        ->and($servers[$other->uuid]['notification_channel_id'])->toBe('444444444444444444');
+    expect($servers[$this->server->uuid])->not->toHaveKey('chat_channel_id')
+        ->not->toHaveKey('notification_channel_id')
+        ->not->toHaveKey('legacy_chat_channel_id')
+        ->not->toHaveKey('legacy_notification_channel_id')
+        ->and($payload['guilds'][0])->not->toHaveKey('integration_channel_id')
+        ->not->toHaveKey('notification_channel_id');
 });
 
 test('config includes the address players connect to', function (): void {
