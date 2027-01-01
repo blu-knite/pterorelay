@@ -327,7 +327,7 @@ function EventTriggerRow({ event, enabled, disabled, onToggle, channels, channel
     const value = channelValues[event.id] ?? '';
     const title = output.embed?.title || style.title || humanEventName(event.id);
     const channelName = value ? channels.find((channel) => channel.discord_id === value)?.name ?? 'Unknown channel' : 'No channel selected';
-    const summary = [isChat ? 'Game chat' : output.format === 'embed' ? 'Embed' : 'Plain message', channelName ?? 'chat channel',
+    const summary = [isChat ? 'Game chat' : output.format === 'embed' ? 'Embed' : 'Plain message', channelName,
         output.sender?.mode === 'webhook' ? (output.sender.name || (isChat ? 'Player identity' : 'Webhook')) : 'Bot'].join(' · ');
     return (
         <details className="prelay:border-b prelay:border-border">
