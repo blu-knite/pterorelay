@@ -69,6 +69,7 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
             'binding.id', 'binding.guild_id', 'binding.game_adapter', 'binding.chat_enabled',
             'binding.event_colors', 'binding.disabled_features', 'binding.adapter_config',
             'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
+            'binding.chat_channel_id', 'binding.notification_channel_id',
             'guild.discord_id', 'guild.name as guild_name', 'guild.left_at as guild_left_at',
             'agent.adapters', 'agent.last_seen_at as agent_last_seen_at',
         )->get();
@@ -85,7 +86,19 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->adapter_config = $decode($binding->adapter_config);
         $binding->event_colors = $decode($binding->event_colors);
         $binding->disabled_features = $decode($binding->disabled_features) ?? [];
-        $binding->event_channels = $decode($binding->event_channels);
+        // Migrate per-server legacy channel columns into the canonical event map for display.
+        // Guild-wide integration/notification defaults are deliberately not consulted.
+        $eventChannels = $decode($binding->event_channels) ?? [];
+        if (!isset($eventChannels['chat']) && $binding->chat_channel_id) {
+            $eventChannels['chat'] = (string) $binding->chat_channel_id;
+        }
+        $legacyStatusChannel = $eventChannels['server_status'] ?? $binding->notification_channel_id;
+        if ($legacyStatusChannel) {
+            $eventChannels['server_ready'] ??= (string) $legacyStatusChannel;
+            $eventChannels['server_stop'] ??= (string) $legacyStatusChannel;
+        }
+        $binding->event_channels = $eventChannels !== [] ? $eventChannels : null;
+        unset($binding->chat_channel_id, $binding->notification_channel_id);
         $binding->event_senders = $decode($binding->event_senders);
         $binding->chat_in_options = $decode($binding->chat_in_options);
         $binding->chat_enabled = (bool) $binding->chat_enabled;
