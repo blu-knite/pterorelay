@@ -56,8 +56,7 @@ class EventChannelTests(unittest.TestCase):
 
 class LegacyImportTests(unittest.IsolatedAsyncioTestCase):
     BINDINGS = {"s1": [{"discord_guild_id": "1", "legacy_address": "mc:25565",
-                        "legacy_mods_url": "https://example.com/mods",
-                        "legacy_chat_channel_id": "10", "legacy_notification_channel_id": "30"}]}
+                        "legacy_mods_url": "https://example.com/mods"}]}
 
     async def test_panel_values_are_copied_into_the_config_once(self):
         with temp_config({}) as path:
@@ -65,7 +64,7 @@ class LegacyImportTests(unittest.IsolatedAsyncioTestCase):
             stored = json.loads(path.read_text(encoding="utf-8"))["servers"]["s1"]
             self.assertEqual(stored["address"], "mc:25565")
             self.assertEqual(stored["mods_url"], "https://example.com/mods")
-            self.assertEqual(stored["event_channels"], {"chat": "10", "server_status": "30"})
+            self.assertNotIn("event_channels", stored)
 
     async def test_values_already_in_the_config_are_never_overwritten(self):
         with temp_config({"servers": {"s1": {"address": "edited:1", "event_channels": {"chat": "99"}}}}) as path:
@@ -73,7 +72,7 @@ class LegacyImportTests(unittest.IsolatedAsyncioTestCase):
             stored = json.loads(path.read_text(encoding="utf-8"))["servers"]["s1"]
             self.assertEqual(stored["address"], "edited:1")
             self.assertEqual(stored["event_channels"]["chat"], "99")
-            self.assertEqual(stored["event_channels"]["server_status"], "30")
+            self.assertNotIn("server_status", stored["event_channels"])
 
     async def test_nothing_to_import_does_not_rewrite_the_file(self):
         with temp_config({"servers": {"s1": {"address": "a", "mods_url": "https://x.example", "event_channels": {"chat": "1", "server_status": "2"}}}}) as path:
