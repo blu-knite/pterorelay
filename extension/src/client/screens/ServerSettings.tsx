@@ -38,7 +38,7 @@ type Binding = {
     /** Chat channels other relaying servers of this Discord server use; ids only. */
     used_channels?: string[];
     disabled_features: string[];
-    /** Discord channel per module event; a missing event uses the chat channel. */
+    /** Discord channel per event or custom trigger ID. Missing channels disable delivery for that event. */
     event_channels?: Record<string, string> | null;
     /** Per event: sent by a webhook with this name and icon. Missing means the bot. */
     event_senders?: Record<string, EventSender> | null;
@@ -71,8 +71,8 @@ type EventSender = { mode?: 'bot' | 'webhook'; name?: string; icon?: string };
 type ChatInOptions = { format: 'plain' | 'embed'; sender: 'webhook' | 'bot' | 'named'; template: string; title: string; color: string; name: string; icon: string;
     author_name?: string; author_icon?: string; footer?: string; footer_icon?: string; thumbnail?: string; fields?: EmbedField[] };
 const MODULES: ModuleDef[] = [
-    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the Discord chat channel into the game.',
-        channels: [{ key: 'chat', label: 'Chat channel (both directions)' }] },
+    { feature: 'chat_out', title: 'Discord → game', description: 'Send messages from the channel assigned to the Game chat event into the game.',
+        channels: [] },
     { feature: 'chat_in', title: 'Game → Discord', description: "Post in-game chat to the Discord chat channel, under the player's name.",
         channels: [], note: 'Uses the chat channel set under Discord → game.', chatIn: true },
     { feature: 'join_leave', title: 'Join / leave', description: 'Post when players join or leave the server.',
@@ -121,7 +121,7 @@ function ModuleCard({ module, enabled, disabled, onToggle, channels, channelValu
                                 <label className="prelay:grid prelay:gap-1">
                                     <span className="prelay:text-muted-foreground">{label}</span>
                                     <select className={fieldClass} value={value} disabled={disabled} onChange={(event) => onChannel(key, event.target.value)}>
-                                        <option value="">Default (chat channel)</option>
+                                        <option value="">Select a channel</option>
                                         {channels.filter((channel) => channel.can_send).map((channel) => <option key={channel.discord_id} value={channel.discord_id}>{channel.name}</option>)}
                                     </select>
                                 </label>
@@ -147,7 +147,7 @@ function humanEventName(id: string): string {
 
 type CustomTrigger = {
     id: string; name: string; enabled: boolean; pattern: string; message?: string;
-    format?: 'plain' | 'embed' | 'webhook'; destination?: 'chat' | 'notification';
+    format?: 'plain' | 'embed' | 'webhook';
     color?: string; cooldown?: number; priority?: number; remove?: boolean;
     embed_style?: EventStyle; webhook?: { name?: string; icon?: string }; output?: EventOutput;
 };
