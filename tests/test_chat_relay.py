@@ -33,8 +33,10 @@ def fake_message(content="hello", channel_id=555, guild_id=777):
 
 def binding(**overrides):
     data = {
-        "chat_enabled": True, "chat_channel_id": "555", "discord_guild_id": "777", "guild_id": 1,
+        "chat_enabled": True, "discord_guild_id": "777", "guild_id": 1,
         "dialect": resolve("minecraft-java"), "event_colors": None,
+        "event_channels": {"chat": "555", "join": "555", "leave": "555", "death": "555",
+                           "advancement": "555", "broadcast": "555", "server_ready": "555", "server_stop": "555"},
     }
     data.update(overrides)
     return data
@@ -67,7 +69,7 @@ class OnMessageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_other_channel_and_disabled_chat_are_ignored(self):
         for bindings in (
-            [binding(chat_channel_id="999")],
+            [binding(event_channels={"chat": "999"})],
             [binding(chat_enabled=False)],
         ):
             with patch.object(m_state, "AGENT_BINDINGS", {"abcd1234": bindings}):
@@ -156,8 +158,7 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
         relay = SimpleNamespace(post_event=AsyncMock(), post_bot=AsyncMock(), post_chat_text=AsyncMock(), post_embed=AsyncMock(), post_plain=AsyncMock(), post_custom=AsyncMock())
         looked_up = []
         config = binding(
-            chat_channel_id="555", notification_channel_id="777",
-            event_channels={"server_status": "999"},
+            event_channels={"server_ready": "999", "server_stop": "998"},
         )
         with (
             temp_config({}),
@@ -166,7 +167,7 @@ class ConsoleRelayTests(unittest.IsolatedAsyncioTestCase):
         ):
             await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_ready"))
             await m_chat.deliver_game_event("abcd1234", config, GameEvent("server_stop"))
-        self.assertEqual(looked_up, ["999", "999"])
+        self.assertEqual(looked_up, ["999", "998"])
         self.assertEqual(relay.post_bot.await_count + relay.post_event.await_count, 2)
 
     async def test_chat_event_uses_webhook_identity(self):
