@@ -477,22 +477,21 @@ test('linking enables the relay even when no guild-wide integration channel is c
     expect((bool) DB::table('ext_pterorelay_server_guild')->where('id', $id)->value('chat_enabled'))->toBeTrue();
 });
 
-test('the owner sees which chat channels other servers use, without their names', function (): void {
+test('server settings do not expose obsolete guild-wide channel fields', function (): void {
     [$owner, $server] = $this->generateTestAccount();
-    [, $other] = $this->generateTestAccount();
-    [, $third] = $this->generateTestAccount();
-    [, $quiet] = $this->generateTestAccount();
-    DB::table('ext_pterorelay_guilds')->where('id', $this->guild)->update(['integration_channel_id' => '444444444444444444']);
-    Support::bind($server, $this->guild, ['chat_channel_id' => '666666666666666666']);
-    Support::bind($other, $this->guild, ['chat_channel_id' => '555555555555555555']);
-    Support::bind($third, $this->guild);
-    Support::bind($quiet, $this->guild, ['chat_channel_id' => '777777777777777777', 'chat_enabled' => false]);
+    Support::bind($server, $this->guild, [
+        'chat_channel_id' => '555555555555555555',
+        'notification_channel_id' => '666666666666666666',
+    ]);
 
     $response = $this->actingAs($owner)->getJson(settingsUrl($server))->assertOk();
+    $binding = $response->json('bindings.0');
 
-    expect($response->json('bindings.0.used_channels'))->toEqualCanonicalizing(['555555555555555555', '444444444444444444'])
-        ->and($response->getContent())->not->toContain($other->name)
-        ->and($response->getContent())->not->toContain($third->name);
+    expect($binding)->not->toHaveKey('integration_channel_id')
+        ->not->toHaveKey('guild_notification_channel_id')
+        ->not->toHaveKey('chat_channel_id')
+        ->not->toHaveKey('notification_channel_id')
+        ->not->toHaveKey('used_channels');
 });
 
 test('canonical plain output rejects stale embed configuration', function (): void {
