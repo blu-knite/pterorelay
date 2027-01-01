@@ -491,7 +491,12 @@ test('server settings do not expose obsolete guild-wide channel fields', functio
         ->not->toHaveKey('guild_notification_channel_id')
         ->not->toHaveKey('chat_channel_id')
         ->not->toHaveKey('notification_channel_id')
-        ->not->toHaveKey('used_channels');
+        ->not->toHaveKey('used_channels')
+        ->and($binding['event_channels'])->toBe([
+            'chat' => '555555555555555555',
+            'server_ready' => '666666666666666666',
+            'server_stop' => '666666666666666666',
+        ]);
 });
 
 test('canonical plain output rejects stale embed configuration', function (): void {
