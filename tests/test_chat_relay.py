@@ -286,8 +286,8 @@ class ConsoleBatchTests(unittest.IsolatedAsyncioTestCase):
 class DiagnosticsTests(unittest.TestCase):
     def test_problems_are_reported_with_server_uuid_and_kept_since(self):
         bindings = {
-            "aaaa0001": [binding(chat_channel_id=None)],
-            "aaaa0002": [binding(chat_channel_id="555")],
+            "aaaa0001": [binding(event_channels={})],
+            "aaaa0002": [binding(event_channels={"chat": "555"})],
         }
         with (
             patch.object(m_state, "AGENT_BINDINGS", bindings),
