@@ -14,9 +14,8 @@ export type AgentInfo = {
     bot: Bot | null; diagnostics: { problems?: Problem[]; relayed?: number; live?: number; websocket?: number } | null;
     diagnostic_history?: DiagnosticHistory[];
 };
-type GuildInfo = { id: number; name: string; integration_channel_id: string | null; notification_channel_id: string | null; channels: { discord_id: string; name: string; can_send: boolean; can_webhook: boolean }[] };
 export type OverviewInfo = {
-    agents: AgentInfo[]; guilds: GuildInfo[]; invite_permissions: number;
+    agents: AgentInfo[]; invite_permissions: number;
     relayed_servers: number; linked_servers: number; servers?: Record<string, { name: string; identifier: string }>;
 };
 const card = 'prelay:grid prelay:gap-3 prelay:rounded-lg prelay:border prelay:border-border prelay:bg-card prelay:p-6 prelay:text-foreground';
