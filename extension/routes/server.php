@@ -97,6 +97,7 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
             $eventChannels['server_ready'] ??= (string) $legacyStatusChannel;
             $eventChannels['server_stop'] ??= (string) $legacyStatusChannel;
         }
+        unset($eventChannels['server_status']);
         $binding->event_channels = $eventChannels !== [] ? $eventChannels : null;
         unset($binding->chat_channel_id, $binding->notification_channel_id);
         $binding->event_senders = $decode($binding->event_senders);
