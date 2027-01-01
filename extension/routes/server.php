@@ -39,17 +39,6 @@ $suggestAdapter = static function (array $catalog, Server $server) use ($words):
     return null;
 };
 
-// Chat channels that other relaying links of a Discord server use: their own channel, else the
-// Discord server's integration channel. Two game servers relaying into one channel would mix chat.
-$usedChannels = static function (int $guildId, ?int $exceptBindingId = null): array {
-    return DB::table('ext_pterorelay_server_guild as binding')
-        ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
-        ->where('binding.guild_id', $guildId)->where('binding.enabled', true)->where('binding.chat_enabled', true)
-        ->when($exceptBindingId !== null, static fn ($query) => $query->where('binding.id', '!=', $exceptBindingId))
-        ->selectRaw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as channel')->get()
-        ->map(static fn (object $row): string => (string) ($row->channel ?? ''))->filter()->unique()->values()->all();
-};
-
 // Invite links for every deployed bot, so customers can add one to their own Discord before /link.
 // Only the bot name and application id leave the panel, never anything else about the agent.
 $invites = static function () use ($decode): array {
@@ -70,14 +59,13 @@ $invites = static function () use ($decode): array {
     return $invites;
 };
 
-Route::get('/settings', function (Request $request, Server $server) use ($decode, $isAdmin, $suggestAdapter, $invites, $usedChannels) {
+Route::get('/settings', function (Request $request, Server $server) use ($decode, $isAdmin, $suggestAdapter, $invites) {
     abort_unless($request->user()->can('ext.pterorelay-discord.view', $server), 403);
     $bindings = DB::table('ext_pterorelay_server_guild as binding')
         ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
         ->join('ext_pterorelay_agents as agent', 'agent.id', '=', 'guild.agent_id')
         ->where('binding.server_id', $server->id)
-        ->select('binding.*', 'guild.discord_id', 'guild.name as guild_name', 'guild.integration_channel_id',
-            'guild.notification_channel_id as guild_notification_channel_id', 'guild.left_at as guild_left_at',
+        ->select('binding.*', 'guild.discord_id', 'guild.name as guild_name', 'guild.left_at as guild_left_at',
             'agent.adapters', 'agent.last_seen_at as agent_last_seen_at')->get();
     $iso = static fn (mixed $value): ?string => $value === null ? null : \Carbon\CarbonImmutable::parse($value)->toAtomString();
     foreach ($bindings as $binding) {
@@ -88,8 +76,6 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
         $binding->guild_left_at = $iso($binding->guild_left_at);
         $binding->available_channels = DB::table('ext_pterorelay_discord_channels')->where('guild_id', $binding->guild_id)->orderBy('position')
             ->get(['discord_id', 'name', 'can_send', 'can_webhook']);
-        // Only channel ids, never which server uses them: that may be another customer's.
-        $binding->used_channels = $usedChannels((int) $binding->guild_id, (int) $binding->id);
         $binding->adapters = $decode($binding->adapters) ?? [];
         $binding->adapter_config = $decode($binding->adapter_config);
         $binding->event_colors = $decode($binding->event_colors);
@@ -111,13 +97,13 @@ Route::get('/settings', function (Request $request, Server $server) use ($decode
     ]);
 });
 
-Route::put('/settings/{bindingId}/integration', function (Request $request, Server $server, int $bindingId) use ($decode, $usedChannels) {
+Route::put('/settings/{bindingId}/integration', function (Request $request, Server $server, int $bindingId) use ($decode) {
     abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
     $binding = DB::table('ext_pterorelay_server_guild as binding')
         ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
         ->join('ext_pterorelay_agents as agent', 'agent.id', '=', 'guild.agent_id')
         ->where('binding.id', $bindingId)->where('binding.server_id', $server->id)
-        ->first(['binding.id', 'binding.guild_id', 'binding.adapter_config', 'binding.game_adapter', 'binding.chat_enabled', 'guild.integration_channel_id', 'guild.discord_id as guild_discord_id', 'agent.adapters']);
+        ->first(['binding.id', 'binding.guild_id', 'binding.adapter_config', 'binding.game_adapter', 'binding.chat_enabled', 'guild.discord_id as guild_discord_id', 'agent.adapters']);
     abort_if($binding === null, 404);
 
     $pattern = ['nullable', 'string', 'max:500'];
@@ -427,7 +413,7 @@ Route::put('/settings/{bindingId}/integration', function (Request $request, Serv
     return response()->noContent();
 });
 
-Route::post('/settings', function (Request $request, Server $server) use ($isAdmin, $decode, $suggestAdapter, $usedChannels) {
+Route::post('/settings', function (Request $request, Server $server) use ($isAdmin, $decode, $suggestAdapter) {
     abort_unless($request->user()->can('ext.pterorelay-discord.configure', $server), 403);
     $data = $request->validate([
         'code' => ['required_without:guild_id', 'nullable', 'string', 'max:32'],
