@@ -358,7 +358,7 @@ async def _deliver_canonical_output(
 async def deliver_game_event(server_id: str, binding: dict, event) -> None:
     key = event.custom_name or event.kind
     # Custom triggers route by their stable trigger ID; every built-in event keeps its own key.
-    channel_key = event.custom_id or key
+    channel_key = getattr(event, "custom_id", None) or key
     channel_id = m_channels.event_channel_id(server_id, channel_key, binding)
     channel = m_client.bot.get_channel(int(channel_id)) if channel_id else None
     if not isinstance(channel, discord.TextChannel):
