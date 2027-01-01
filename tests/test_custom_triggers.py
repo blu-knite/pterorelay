@@ -60,15 +60,16 @@ class EngineTests(unittest.TestCase):
         ])
         self.assertEqual([config["id"] for config, _ in d.custom_triggers], ["ok"])
 
-    def test_option_values_fall_back_to_safe_defaults(self):
+    def test_legacy_destination_is_ignored_and_output_format_is_preserved(self):
         d = dialect([trigger(pattern="re:boss", format="bogus", destination="elsewhere", color="red", cooldown=99999, priority="x")])
         event = parse_line(d, "boss")
-        self.assertEqual((event.custom_format, event.custom_destination, event.custom_color, event.custom_cooldown),
-                         ("embed", "chat", None, 3600))
+        self.assertEqual((event.custom_format, event.custom_color, event.custom_cooldown),
+                         ("embed", None, 3600))
         d = dialect([trigger(pattern="re:boss", format="webhook", destination="notification", color="#112233")])
         event = parse_line(d, "boss")
-        self.assertEqual((event.custom_format, event.custom_destination, event.custom_color),
-                         ("webhook", "notification", "#112233"))
+        self.assertEqual((event.custom_format, event.custom_color, event.custom_id),
+                         ("webhook", "#112233", "t"))
+        self.assertFalse(hasattr(event, "custom_destination"))
 
     def test_trigger_count_is_limited(self):
         many = [trigger(id=f"t{index}", pattern=f"re:^x{index}$") for index in range(MAX_CUSTOM_TRIGGERS + 10)]
@@ -81,7 +82,9 @@ class EngineTests(unittest.TestCase):
 
 
 def fake_binding(d, **extra):
-    return {"id": "b1", "dialect": d, "chat_channel_id": "10", "guild_id": "g1", **extra}
+    channels = {"chat": "10", "join": "10", "leave": "10", "death": "10",
+                "advancement": "10", "broadcast": "10", "server_status": "10", "t": "10"}
+    return {"id": "b1", "dialect": d, "event_channels": channels, "guild_id": "g1", **extra}
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
