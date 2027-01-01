@@ -24,6 +24,11 @@ class EventChannelTests(unittest.TestCase):
                 "notification_channel_id": "30", "chat_channel_id": "10",
             }))
 
+    def test_empty_panel_channel_map_blocks_stale_local_channel_settings(self):
+        with temp_config({"servers": {"s1": {"event_channels": {"chat": "99"}}}}):
+            self.assertIsNone(m_channels.event_channel_id("s1", "chat", {"event_channels": None}))
+            self.assertIsNone(m_channels.event_channel_id("s1", "chat", {"event_channels": {}}))
+
     def test_local_event_channel_is_used_when_panel_has_no_override(self):
         with temp_config({"servers": {"s1": {"event_channels": {"leave": "40"}}}}):
             self.assertEqual(m_channels.event_channel_id("s1", "leave", {}), "40")
