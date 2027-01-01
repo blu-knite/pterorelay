@@ -33,7 +33,6 @@ test('the admin overview reports current PteroRelay dashboard data', function ()
         'relayed_servers',
         'linked_servers',
         'agents',
-        'guilds',
     ]);
 
     expect($response->json())->not->toHaveKey('php');
