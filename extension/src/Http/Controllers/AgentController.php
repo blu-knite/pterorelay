@@ -165,7 +165,7 @@ final readonly class AgentController
         $agent = $this->agent($request);
         // Guilds the bot has left are kept for a while but are unreachable, so they are not handed out.
         $guilds = DB::table('ext_pterorelay_guilds')->where('agent_id', $agent->id)->whereNull('left_at')->get([
-            'id', 'discord_id', 'name', 'locale', 'notification_channel_id', 'integration_channel_id',
+            'id', 'discord_id', 'name', 'locale',
         ]);
         $bindings = DB::table('ext_pterorelay_server_guild as binding')
             ->join('ext_pterorelay_guilds as guild', 'guild.id', '=', 'binding.guild_id')
@@ -175,12 +175,8 @@ final readonly class AgentController
             ->select([
                 'binding.id', 'binding.guild_id', 'guild.discord_id as guild_discord_id',
                 'binding.game_adapter', 'binding.adapter_config', 'binding.chat_enabled', 'binding.event_colors', 'binding.disabled_features', 'binding.event_channels', 'binding.event_senders', 'binding.chat_in_options',
-                DB::raw('COALESCE(binding.chat_channel_id, guild.integration_channel_id) as chat_channel_id'),
-                DB::raw('COALESCE(binding.notification_channel_id, guild.notification_channel_id) as notification_channel_id'),
-                // Set in the panel before channels and addresses moved to the bot's settings. The agent
-                // copies them once into its config; it never reads them after that.
-                DB::raw('binding.chat_channel_id as legacy_chat_channel_id'),
-                DB::raw('binding.notification_channel_id as legacy_notification_channel_id'),
+                // Address and mods URL remain legacy local settings; Discord channels are now
+                // exclusively configured per event in binding.event_channels.
                 'binding.address as legacy_address', 'binding.mods_url as legacy_mods_url',
                 'servers.uuid', 'servers.name',
             ])->get()->map(function (object $binding): object {
