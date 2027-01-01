@@ -233,6 +233,11 @@ test('agent config does not expose guild-wide chat or notification channel defau
         ->not->toHaveKey('notification_channel_id')
         ->not->toHaveKey('legacy_chat_channel_id')
         ->not->toHaveKey('legacy_notification_channel_id')
+        ->and($servers[$this->server->uuid]['event_channels'])->toBe([
+            'chat' => '555555555555555555',
+            'server_ready' => '555555555555555556',
+            'server_stop' => '555555555555555556',
+        ])
         ->and($payload['guilds'][0])->not->toHaveKey('integration_channel_id')
         ->not->toHaveKey('notification_channel_id');
 });
